@@ -31,6 +31,7 @@ __pycache__/
 htmlcov/
 .tox/
 .venv/
+.venv-workspace/
 venv/
 ENV/
 env/

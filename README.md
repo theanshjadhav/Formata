@@ -15,6 +15,20 @@ The workspace accepts UTF-8 CSVs up to 25 MB, 100 columns and 100,000 records. M
 
 ## Run without Docker
 
+### Windows from the backend directory
+
+From `Formata\backend`, use a dedicated environment for the workspace. The legacy API at `app.main:app` uses separate dependencies and routes.
+
+```powershell
+python -m venv .venv-workspace
+.\.venv-workspace\Scripts\python.exe -m pip install -r workspace-requirements.txt
+.\.venv-workspace\Scripts\python.exe -m uvicorn app.workspace.api:app --reload --port 8000
+```
+
+In another terminal, run `npm ci` and then `npm run dev` from `Formata\frontend`. Open [the workspace](http://localhost:3000/workspace). The API creates local SQLite storage on startup. Set any optional model credentials in the API process environment.
+
+### From the repository root
+
 Use Python 3.12 and Node 24. From the repository root in a virtual environment run
 
 ```sh

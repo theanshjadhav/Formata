@@ -24,9 +24,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: pip install -r backend/workspace-requirements.txt pytest hypothesis httpx ruff
+      - run: pip install -r backend/workspace-requirements.txt pytest hypothesis httpx ruff pydantic-settings
       - run: ruff check --select E4,E7,E9,F backend/app/workspace backend/evals
-      - run: python -m pytest backend/tests/workspace
+      - run: python -m pytest backend/tests/workspace backend/tests/test_settings.py
       - run: python -m evals.runner
       - run: docker compose config -q
       - run: npm ci --prefix frontend
