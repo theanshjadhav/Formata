@@ -1,0 +1,48 @@
+name: Formata workspace
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      hosted:
+        description: Run the paid hosted test split
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: pip install -r backend/workspace-requirements.txt pytest hypothesis httpx ruff
+      - run: ruff check --select E4,E7,E9,F backend/app/workspace backend/evals
+      - run: python -m pytest backend/tests/workspace
+      - run: python -m evals.runner
+      - run: docker compose config -q
+      - run: npm ci --prefix frontend
+      - run: npm --prefix frontend run build -- --webpack
+      - run: frontend/node_modules/.bin/playwright install --with-deps chromium
+      - name: Test sample in Chromium
+        run: |
+          uvicorn app.workspace.api:app &
+          npm --prefix frontend start &
+          curl --retry 20 --retry-delay 1 --retry-connrefused -f http://localhost:8000/health
+          curl --retry 20 --retry-delay 1 --retry-connrefused -f http://localhost:3000/workspace
+          node frontend/e2e/workspace.mjs
+      - if: github.event_name == 'workflow_dispatch' && inputs.hosted
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: python -m evals.runner --system hybrid --repeats 3 --budget 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: formata-evaluation
+          path: eval-results

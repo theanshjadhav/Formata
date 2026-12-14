@@ -63,11 +63,11 @@ export function Navbar() {
           {theme === "dark" ? <Sun /> : <Moon />}
         </Button>
         <div className="hidden sm:flex items-center gap-3">
-          <Link href="/login" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-            Log in
+          <Link href="/benchmarks" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
+            Benchmarks
           </Link>
           <Button size="sm" className="rounded-lg px-4" asChild>
-            <Link href="/ingest">Get Started</Link>
+            <Link href="/workspace">Workspace</Link>
           </Button>
           <Button size="sm" className="rounded-lg px-4" asChild>
             <Link href="/convert">Convert</Link>
@@ -83,7 +83,7 @@ export function Navbar() {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-44">
               <DropdownMenuItem asChild>
-                <Link href="/ingest">Get Started</Link>
+                <Link href="/workspace">Workspace</Link>
               </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <Link href="/convert">Convert</Link>

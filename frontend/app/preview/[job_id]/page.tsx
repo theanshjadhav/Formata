@@ -1,6 +1,6 @@
 'use client';
 
-import { fileCache } from '@/app/ingest/page';
+import { fileCache } from '@/utils/fileCache';
 import { FilterForm } from '@/components/FilterForm';
 import { PreviewTable } from '@/components/PreviewTable';
 import { Button } from '@/components/ui/button';

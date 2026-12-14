@@ -1,0 +1,392 @@
+import json
+import os
+import secrets
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import StaleDataError
+
+from . import engine
+from .store import Base, Record, checksum, db, expire, purge, put, read, record, uid
+from .tasks import broker, process
+
+
+@asynccontextmanager
+async def lifespan(app):
+    Base.metadata.create_all(db)
+    expire()
+    yield
+
+
+app = FastAPI(title="Formata Workspace", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def session_cookie(request: Request, call_next):
+    if request.method != "GET" and request.headers.get("x-formata") != "workspace":
+        return JSONResponse({"detail": "Missing workspace header"}, 403)
+    token = request.cookies.get("formata_session") or secrets.token_urlsafe(32)
+    request.state.owner = checksum(token.encode())
+    response = await call_next(request)
+    if not request.cookies.get("formata_session"):
+        response.set_cookie(
+            "formata_session",
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=os.getenv("SECURE_COOKIE") == "1",
+            max_age=86400,
+        )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
+
+
+@app.exception_handler(StaleDataError)
+async def conflict(request, exc):
+    return JSONResponse({"detail": "Concurrent edit. Reload this plan."}, 409)
+
+
+@app.exception_handler(ValueError)
+async def invalid(request, exc):
+    return JSONResponse({"detail": str(exc)[:300]}, 422)
+
+
+class Scope:
+    def __init__(self, request: Request, tasks: BackgroundTasks):
+        self.owner = request.state.owner
+        self.tasks = tasks
+        self.session = Session(db, expire_on_commit=False)
+
+    def get(self, key, kind, lock=False):
+        obj = self.session.get(Record, key, with_for_update=lock)
+        if not obj or obj.owner != self.owner or obj.kind != kind:
+            raise HTTPException(404, "Resource unavailable")
+        dataset = self.session.get(Record, obj.dataset)
+        if not dataset or dataset.created < time.time() - 86400:
+            raise HTTPException(410, "Dataset expired")
+        return obj
+
+    def enqueue(self, dataset, **params):
+        job = record(
+            self.session,
+            "job",
+            dataset,
+            self.owner,
+            {"params": params, "status": "queued"},
+        )
+        self.session.commit()
+        self.tasks.add_task(process.delay if broker else process.run, job.id)
+        return {"job_id": job.id}
+
+
+def scope(request: Request, tasks: BackgroundTasks):
+    ctx = Scope(request, tasks)
+    try:
+        yield ctx
+    finally:
+        ctx.session.close()
+
+
+def public(obj):
+    return dict(
+        id=obj.id,
+        dataset=obj.dataset,
+        revision=obj.revision,
+        **{
+            k: v
+            for k, v in obj.data.items()
+            if k not in ("source", "output", "diff", "params", "lease", "revision")
+        },
+    )
+
+
+@app.get("/health")
+def health():
+    return {"status": "healthy"}
+
+
+@app.get("/api/v1/datasets")
+def datasets(ctx=Depends(scope)):
+    return [
+        {"id": d.id, "name": d.data["name"], "analyzed": "info" in d.data}
+        for d in ctx.session.query(Record)
+        .filter_by(kind="dataset", owner=ctx.owner)
+        .filter(Record.created > time.time() - 86400)
+        .order_by(Record.created.desc())
+    ]
+
+
+@app.post("/api/v1/datasets")
+def upload(file: UploadFile, ctx=Depends(scope)):
+    if not (file.filename or "").lower().endswith(".csv"):
+        raise ValueError("Choose a CSV file")
+    if len(datasets(ctx)) >= 20:
+        raise HTTPException(429, "Delete a dataset to free space")
+    raw = file.file.read(25_000_001)
+    if len(raw) > 25_000_000:
+        raise HTTPException(413, "CSV exceeds 25 MB")
+    key = uid()
+    obj = record(
+        ctx.session,
+        "dataset",
+        key,
+        ctx.owner,
+        {"name": file.filename[:256], "source": put(key, raw), "sha": checksum(raw)},
+        key,
+    )
+    ctx.session.commit()
+    return public(obj)
+
+
+@app.get("/api/v1/datasets/{key}")
+def dataset(key: str, ctx=Depends(scope)):
+    return public(ctx.get(key, "dataset"))
+
+
+@app.get("/api/v1/datasets/{key}/history")
+def history(key: str, ctx=Depends(scope)):
+    ctx.get(key, "dataset")
+    return [
+        {
+            "id": item.id,
+            "created": item.created,
+            "sha": item.data["sha"],
+            "rows": item.data["report"]["rows"],
+        }
+        for item in ctx.session.query(Record)
+        .filter_by(dataset=key, kind="preview", owner=ctx.owner)
+        .order_by(Record.created.desc())
+        if item.data.get("published")
+    ]
+
+
+@app.delete("/api/v1/datasets/{key}")
+def remove(key: str, ctx=Depends(scope)):
+    ctx.get(key, "dataset", True)
+    purge(key)
+    ctx.session.query(Record).filter_by(dataset=key).delete(synchronize_session=False)
+    ctx.session.commit()
+    return {"deleted": True}
+
+
+@app.get("/api/v1/datasets/{key}/rows")
+def rows(key: str, offset: int = Query(0, ge=0), ctx=Depends(scope)):
+    obj = ctx.get(key, "dataset")
+    names, data = engine.parse(read(obj.data["source"]))
+    return {"columns": names, "rows": data[offset : offset + 50]}
+
+
+@app.post("/api/v1/datasets/{key}/analyze", status_code=202)
+def analyze(key: str, ctx=Depends(scope)):
+    ctx.get(key, "dataset")
+    return ctx.enqueue(key, kind="analysis")
+
+
+@app.get("/api/v1/datasets/{key}/profile")
+def profile(key: str, ctx=Depends(scope)):
+    info = ctx.get(key, "dataset").data.get("info")
+    if not info:
+        raise HTTPException(409, "Run analysis first")
+    return info
+
+
+@app.get("/api/v1/datasets/{key}/issues")
+def issues(key: str, ctx=Depends(scope)):
+    return profile(key, ctx)["issues"]
+
+
+class Prompt(BaseModel):
+    instruction: str = Field(default="", max_length=1500)
+    hosted: bool = False
+
+
+def propose(key, body, ctx, current=None):
+    profile(key, ctx)
+    if body.hosted:
+        count = (
+            ctx.session.query(Record)
+            .filter_by(kind="job", owner=ctx.owner)
+            .filter(Record.created > time.time() - 3600)
+            .count()
+        )
+        if count >= 60:
+            raise HTTPException(429, "Session limit reached")
+    return ctx.enqueue(key, kind="plan", current=current, **body.model_dump())
+
+
+@app.post("/api/v1/datasets/{key}/plans", status_code=202)
+def generate(key: str, body: Prompt, ctx=Depends(scope)):
+    return propose(key, body, ctx)
+
+
+@app.post("/api/v1/plans/{key}/refine", status_code=202)
+def refine(key: str, body: Prompt, ctx=Depends(scope)):
+    obj = ctx.get(key, "plan")
+    return propose(obj.dataset, body, ctx, obj.data["plan"])
+
+
+@app.get("/api/v1/jobs/{key}")
+def job(key: str, ctx=Depends(scope)):
+    return public(ctx.get(key, "job"))
+
+
+@app.delete("/api/v1/jobs/{key}")
+def cancel(key: str, ctx=Depends(scope)):
+    obj = ctx.get(key, "job", True)
+    if obj.data["status"] in ("queued", "running"):
+        obj.data = {"status": "cancelled"}
+        ctx.session.commit()
+    return public(obj)
+
+
+@app.get("/api/v1/plans/{key}")
+def get_plan(key: str, ctx=Depends(scope)):
+    return public(ctx.get(key, "plan"))
+
+
+class Edit(BaseModel):
+    revision: int
+    plan: engine.Plan
+
+
+@app.patch("/api/v1/plans/{key}")
+def edit(key: str, body: Edit, ctx=Depends(scope)):
+    obj = ctx.get(key, "plan", True)
+    if obj.revision != body.revision:
+        raise HTTPException(409, "Stale plan")
+    engine.validate(body.plan, profile(obj.dataset, ctx))
+    obj.data = {**obj.data, "plan": body.plan.model_dump(), "edit_id": uid()}
+    ctx.session.commit()
+    return public(obj)
+
+
+@app.post("/api/v1/plans/{key}/preview", status_code=202)
+def preview(key: str, revision: int, ctx=Depends(scope)):
+    obj = ctx.get(key, "plan")
+    if obj.revision != revision:
+        raise HTTPException(409, "Stale plan")
+    return ctx.enqueue(obj.dataset, kind="preview", plan_id=key, revision=revision)
+
+
+@app.get("/api/v1/previews/{key}/diff")
+def diff(key: str, offset: int = Query(0, ge=0), ctx=Depends(scope)):
+    obj = ctx.get(key, "preview")
+    return {
+        **public(obj),
+        "changes": json.loads(read(obj.data["diff"]))[offset : offset + 50],
+    }
+
+
+class Approval(BaseModel):
+    confirmed: list[int]
+
+
+@app.post("/api/v1/previews/{key}/approve")
+def approve(key: str, body: Approval, ctx=Depends(scope)):
+    obj = ctx.get(key, "preview", True)
+    data = obj.data
+    if data.get("published"):
+        return {"id": key}
+    plan = ctx.get(data["plan_id"], "plan", True)
+    if data["revision"] != plan.revision or data["engine"] != engine.ENGINE:
+        raise HTTPException(409, "Preview expired after edit")
+    for i, op in enumerate(data["plan"]["operations"]):
+        if op["type"] in engine.HIGH and i not in body.confirmed:
+            raise HTTPException(409, "Confirm each high-risk step")
+    if checksum(read(data["output"])) != data["sha"]:
+        raise HTTPException(409, "Candidate checksum failed")
+    plan.data = {**plan.data, "approved_preview": key}
+    obj.data = {**data, "published": True}
+    ctx.session.commit()
+    return {"id": key}
+
+
+def published(key, ctx):
+    obj = ctx.get(key, "preview")
+    if not obj.data.get("published"):
+        raise HTTPException(409, "Approve the preview first")
+    return obj
+
+
+@app.get("/api/v1/executions/{key}/download")
+def download(key: str, ctx=Depends(scope)):
+    obj = published(key, ctx)
+    raw = read(obj.data["output"])
+    if checksum(raw) != obj.data["sha"]:
+        raise HTTPException(409, "Output integrity check failed")
+    return Response(
+        raw,
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=cleaned.csv"},
+    )
+
+
+@app.get("/api/v1/executions/{key}/report")
+def report(key: str, ctx=Depends(scope)):
+    obj = published(key, ctx)
+    return {**public(obj), "audit": json.loads(read(obj.data["diff"]))}
+
+
+@app.post("/api/v1/plans/{key}/recipe")
+def recipe(key: str, ctx=Depends(scope)):
+    obj = ctx.get(key, "plan")
+    return {
+        "engine": engine.ENGINE,
+        "columns": [c["name"] for c in profile(obj.dataset, ctx)["columns"]],
+        "plan": obj.data["plan"],
+    }
+
+
+@app.post("/api/v1/operations/{key}/feedback")
+def feedback(key: str, index: int, accepted: bool, ctx=Depends(scope)):
+    obj = ctx.get(key, "plan")
+    if not 0 <= index < len(obj.data["plan"]["operations"]):
+        raise ValueError("Unknown step")
+    record(
+        ctx.session,
+        "feedback",
+        obj.dataset,
+        ctx.owner,
+        {"plan": key, "revision": obj.revision, "index": index, "accepted": accepted},
+    )
+    ctx.session.commit()
+    return {"saved": True}
+
+
+@app.post("/api/v1/convert/{direction}")
+def convert(direction: str, file: UploadFile):
+    raw = file.file.read(25_000_001)
+    if len(raw) > 25_000_000:
+        raise HTTPException(413, "Maximum upload is 25 MB")
+    if direction == "csv-to-json":
+        names, rows = engine.parse(raw)
+        return JSONResponse([dict(zip(names, row)) for row in rows])
+    if direction == "json-to-csv":
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            data = data.get("records")
+        if (
+            not isinstance(data, list)
+            or not data
+            or not all(isinstance(row, dict) for row in data)
+        ):
+            raise ValueError("Expected a JSON array of records")
+        names = list(dict.fromkeys(key for row in data for key in row))
+        return Response(
+            engine.encode(names, ([row.get(k) for k in names] for row in data)),
+            media_type="text/csv",
+        )
+    raise HTTPException(404)

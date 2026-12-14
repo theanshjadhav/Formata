@@ -5,8 +5,7 @@ import { parseFile } from '@/utils/fileParser';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-// Store files in memory using a Map
-export const fileCache = new Map<string, File>();
+import { fileCache } from '@/utils/fileCache';
 
 export default function IngestPage() {
   const router = useRouter();
