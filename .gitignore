@@ -31,6 +31,7 @@ __pycache__/
 htmlcov/
 .tox/
 .venv/
+.venv-workspace/
 venv/
 ENV/
 env/
@@ -54,3 +55,9 @@ backend/app/services/data/
 
 ###misc
 ./backend/storage/*
+# Workspace development state
+formata.db
+storage/workspace/
+eval-results/
+.hypothesis/
+celerybeat-schedule*

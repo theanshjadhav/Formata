@@ -1,5 +1,5 @@
 # Environment variables and settings
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Optional
 
 
@@ -32,9 +32,13 @@ class Settings(BaseSettings):
     # Optional: Vector DB for embeddings
     vector_db_url: Optional[str] = None
     
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
+    # A shared development .env may also contain credentials for other services.
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
 
 
 # Global settings instance

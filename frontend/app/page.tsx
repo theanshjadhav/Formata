@@ -1,12 +1,5 @@
-import React from 'react'
-import Landing from '@/components/landing'
+import { redirect } from "next/navigation";
 
-const page = () => {
-  return (
-    <div>
-      <Landing />
-    </div>
-  )
+export default function Home() {
+  redirect("/workspace");
 }
-
-export default page

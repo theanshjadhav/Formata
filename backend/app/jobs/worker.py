@@ -31,6 +31,12 @@ async def process_job_async(job_id: str, file_path: str, config: Dict[str, Any])
             progress_callback=lambda progress: job_store.update_job_progress(job_id, progress)
         )
         
+        if result.get("status") == "failed":
+            for error in result.get("errors", []):
+                job_store.add_job_error(job_id, error)
+            job_store.update_job_status(job_id, JobStatus.FAILED)
+            return
+
         # Set result
         job_store.set_job_result(job_id, result)
         

@@ -1,8 +1,4 @@
-// API utility import removed as it's no longer used for file uploading directly here
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || '/api';
-const API_KEY = process.env.NEXT_PUBLIC_API_KEY || '';
-
+const API_BASE_URL = '/api/v1';
 /**
  * Service for file conversion operations (CSV ↔ JSON)
  */
@@ -16,15 +12,12 @@ export const convertService = {
 
     const response = await fetch(`${API_BASE_URL}/convert/csv-to-json`, {
       method: 'POST',
-      headers: {
-        ...(API_KEY && { 'X-API-Key': API_KEY }),
-      },
       body: formData,
     });
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || `Failed to convert CSV to JSON: ${response.statusText}`);
+      throw new Error(errorData.detail || `Failed to convert CSV to JSON: ${response.statusText}`);
     }
 
     return response.blob();
@@ -39,15 +32,12 @@ export const convertService = {
 
     const response = await fetch(`${API_BASE_URL}/convert/json-to-csv`, {
       method: 'POST',
-      headers: {
-        ...(API_KEY && { 'X-API-Key': API_KEY }),
-      },
       body: formData,
     });
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || `Failed to convert JSON to CSV: ${response.statusText}`);
+      throw new Error(errorData.detail || `Failed to convert JSON to CSV: ${response.statusText}`);
     }
 
     return response.blob();

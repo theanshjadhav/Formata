@@ -1,0 +1,50 @@
+x-backend: &backend
+  build:
+    context: backend
+    dockerfile: Dockerfile.workspace
+  environment:
+    DATABASE_URL: postgresql+psycopg://formata:formata@db/formata
+    REDIS_URL: redis://redis:6379/0
+    FORMATA_STORAGE: /srv/artifacts
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    FORMATA_MODEL: ${FORMATA_MODEL:-gpt-4.1-mini}
+  depends_on:
+    db: {condition: service_healthy}
+    redis: {condition: service_started}
+  volumes: [artifacts:/srv/artifacts]
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: formata
+      POSTGRES_PASSWORD: formata
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U formata"]
+      interval: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes: [queue:/data]
+  api:
+    <<: *backend
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 20
+  worker:
+    <<: *backend
+    command: celery -A app.workspace.tasks:queue worker -B --concurrency=2 --loglevel=INFO
+    depends_on:
+      api: {condition: service_healthy}
+  web:
+    build: frontend
+    environment:
+      FORMATA_BACKEND: http://api:8000
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api,worker]
+volumes:
+  database:
+  artifacts:
+  queue:
