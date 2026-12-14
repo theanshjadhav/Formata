@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { account } from '@/lib/appwrite';
+import { formatAppwriteAuthError } from '@/lib/appwriteAuthErrors';
 import { ID } from 'appwrite';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -28,8 +29,8 @@ export default function RegisterPage() {
       await account.createEmailPasswordSession(email, password);
       router.push('/ingest');
       router.refresh();
-    } catch (err: any) {
-      setError(err.message || 'Failed to register');
+    } catch (err: unknown) {
+      setError(formatAppwriteAuthError(err, 'Registration failed'));
     } finally {
       setIsLoading(false);
     }

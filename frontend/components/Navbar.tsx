@@ -9,8 +9,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { motion } from "framer-motion"
-import { Menu, Moon, Sun, User, LogOut } from "lucide-react"
+import { ArrowUpRight, Menu, Moon, Sun, User, LogOut } from "lucide-react"
 import Link from "next/link"
+import { usePathname } from "next/navigation"
 import { useEffect, useState } from "react"
 import { useAuth } from "@/context/AuthContext"
 
@@ -28,6 +29,7 @@ function getInitialTheme(): Theme {
 export function Navbar() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
   const { user, loading, logout } = useAuth()
+  const pathname = usePathname()
 
   useEffect(() => {
     localStorage.setItem("theme", theme)
@@ -37,6 +39,36 @@ export function Navbar() {
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark"
     setTheme(next)
+  }
+
+  if (pathname === "/") {
+    return (
+      <header className="marketing-nav">
+        <div className="marketing-nav__inner">
+          <Link href="/" className="marketing-nav__brand" aria-label="Formata home">
+            <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>
+            <span>FORMATA</span>
+          </Link>
+          <nav className="marketing-nav__links" aria-label="Main navigation">
+            <Link href="/#product">Capabilities</Link>
+            <Link href="/#workflow">How it works</Link>
+            <Link href="/convert">Convert files</Link>
+          </nav>
+          <div className="marketing-nav__actions">
+            {loading ? (
+              <span className="marketing-nav__loading" aria-hidden="true" />
+            ) : user ? (
+              <Link className="marketing-nav__start" href="/dashboard">Open workspace <ArrowUpRight aria-hidden="true" size={15} /></Link>
+            ) : (
+              <>
+                <Link className="marketing-nav__login" href="/login">Log in</Link>
+                <Link className="marketing-nav__start" href="/register">Get started <ArrowUpRight aria-hidden="true" size={15} /></Link>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+    )
   }
 
   return (

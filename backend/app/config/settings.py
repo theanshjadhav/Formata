@@ -1,6 +1,6 @@
 # Environment variables and settings
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field, field_validator
+from pydantic import Field, computed_field, field_validator
 from typing import Optional, List
 
 
@@ -14,7 +14,16 @@ class Settings(BaseSettings):
     # API Configuration
     api_host: str = "0.0.0.0"
     api_port: int = 8000
-    allowed_origins: List[str] = ["http://localhost:3000"]
+    # Comma-separated (pydantic-settings cannot parse List from comma env without JSON)
+    allowed_origins: str = Field(
+        default="http://localhost:3000,http://127.0.0.1:3000",
+        description="Comma-separated browser origins for FastAPI CORS (not Appwrite Cloud)",
+    )
+
+    @computed_field
+    @property
+    def allowed_origin_list(self) -> List[str]:
+        return [x.strip() for x in self.allowed_origins.split(",") if x.strip()]
     
     # Security
     api_keys: str = Field(..., description="Comma-separated list of valid API keys")

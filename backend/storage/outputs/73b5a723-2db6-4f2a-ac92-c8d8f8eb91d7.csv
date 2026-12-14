@@ -1,0 +1,31 @@
+user_id,name,age,gender,signup_date,spend_amount,fcc_499_status,active,notes,misc
+1,Alice,21,Female,1772323200000000000,1200.0,Active,True,ok,{}
+2,Bob,22,Male,1772323200000000000,1300.0,Active,True,good,[]
+3,Charlie,24,Male,1772323200000000000,1250.0,Active (Parse Fail),True,missing age,{}
+4,Diana,24,Female,-9223372036854775808,9999999.0,Active,False,huge spend,??
+5,(blank),25,Female,1775001600000000000,-100.0,Active,False,empty name,""""""
+6,Alice,21,Female,1772323200000000000,1200.0,Active,True,duplicate row,{}
+7,alice,21,female,1772323200000000000,1200.0,Active,True,case duplicate,[]
+8,Eve,29,F,1767484800000000000,5000.0,Inactive,False,alt gender,{}
+9,Frank,33,Male,1769904000000000000,1600.0,Active,True,missing spend,None
+10,Grace,27,Female,1767225600000000000,1100.0,Active,True,ok,None
+11,Henry,120,Male,1772323200000000000,3000.0,Active,True,age outlier,!!!
+12,Ivy,24,Female,1772323200000000000,1200000.0,Active,True,spend outlier,{}
+13,Jack,24,Male,1772323200000000000,1200.0,Active,True,ok,[]
+14,Jack,24,Male,1772323200000000000,1200.0,Active,True,exact duplicate,[]
+15,Kim,24,Female,1775001600000000000,1400.0,Active,False,invalid age,{}
+16,Leo,26,Male,1777593600000000000,1500.0,Active,True,outside date,{}
+17,Maya,23,Female,1775001600000000000,1600.0,Active (Parse Fail),True,status test,{}
+18,Nate,28,Male,1775001600000000000,1700.0,Active,True,ok,[]
+19,Olivia,31,Female,-9223372036854775808,1800.0,Active,True,missing date,{}
+20,Paul,34,Male,1772323200000000000,1600.0,Active,True,non numeric spend,error
+21,Quinn,0,Male,1772323200000000000,0.0,Active,False,zero values,0
+22,Rose,-5,Female,1772323200000000000,-999.0,Active,False,negative numbers,-1
+23,Sam,30,Male,-9223372036854775808,2000.0,Active,True,impossible date,??
+24,Tina,29,Female,-9223372036854775808,2100.0,Active,True,datetime iso,{}
+25,Uma,27,Female,-9223372036854775808,2200.0,Active,True,natural language date,[]
+26,Vic,26,Male,1772323200000000000,2300.75,Active,True,float spend,{}
+27,Will,26,Male,1772323200000000000,1600.0,Active,True,comma number,{}
+28,Xena,24,Female,1772323200000000000,2400.0,Active,True,unknown age,??
+29,Yash,24,Male,1772323200000000000,2500.0,ACTIVE,True,casing stress,{}
+30,Zara,23,Female,1775001600000000000,2600.0,Active,True,final valid row,[]

@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { account } from '@/lib/appwrite';
-import { ID } from 'appwrite';
+import { formatAppwriteAuthError } from '@/lib/appwriteAuthErrors';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -26,8 +26,8 @@ export default function LoginPage() {
       await account.createEmailPasswordSession(email, password);
       router.push('/ingest');
       router.refresh();
-    } catch (err: any) {
-      setError(err.message || 'Failed to login');
+    } catch (err: unknown) {
+      setError(formatAppwriteAuthError(err, 'Login failed'));
     } finally {
       setIsLoading(false);
     }

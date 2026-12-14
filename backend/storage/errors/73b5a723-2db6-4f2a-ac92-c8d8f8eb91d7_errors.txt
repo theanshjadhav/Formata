@@ -1,0 +1,17 @@
+Processing Report for Job 73b5a723-2db6-4f2a-ac92-c8d8f8eb91d7
+============================================================
+
+Summary
+------------------------------------------------------------
+Rows initial: 30
+Rows after processing: 30
+Rows filtered: 0
+Duplicates removed: 0
+Outliers removed: 0
+Output format: csv
+Processing time (s): 35.48
+Quality score: 95.5 (Grade: A)
+
+Issues
+------------------------------------------------------------
+No processing errors found.
