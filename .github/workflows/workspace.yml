@@ -28,6 +28,7 @@ jobs:
       - run: ruff check --select E4,E7,E9,F backend/app/workspace backend/evals
       - run: python -m pytest backend/tests/workspace backend/tests/test_settings.py
       - run: python -m evals.runner
+      - run: python -m evals.runner --system scoped
       - run: docker compose config -q
       - run: npm ci --prefix frontend
       - run: npm --prefix frontend run build -- --webpack

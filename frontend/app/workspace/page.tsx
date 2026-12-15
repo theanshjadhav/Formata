@@ -562,7 +562,7 @@ export default function Workspace() {
                       Allow hosted AI to use statistics and instructions
                     </label>
                     <button
-                      disabled={!hosted}
+                      disabled={!hosted && !instruction.trim()}
                       onClick={() =>
                         perform("Generating plan", async () => {
                           const saved = await persist();
@@ -572,13 +572,13 @@ export default function Workspace() {
                           );
                           const next = await request<Draft>("plans/" + id);
                           setDraft(next);
-                          if(next.trace.mode==="ai")setInstruction("");
+                          if (["ai", "scoped"].includes(next.trace.mode)) setInstruction("");
                         })
                       }
                     >
-                      Suggest changes with AI
+                      {hosted ? "Suggest changes with AI" : "Apply local instruction"}
                     </button>
-                    {instruction.trim() && <p>Apply your instruction with AI or clear it to preview the current steps.</p>}
+                    {instruction.trim() && <p>Try “Only trim whitespace” or “Keep duplicates” locally. Apply or clear your instruction before previewing.</p>}
                     {draft.questions.map((q, i) => (
                       <p className="note" key={i}>
                         {q}

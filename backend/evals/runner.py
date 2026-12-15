@@ -90,7 +90,7 @@ def evaluate(case, system):
     start = time.perf_counter()
     info = engine.profile(names, dirty)
     plan, _questions, trace = planner.suggest(
-        info, instruction if system == "hybrid" else "", hosted=system == "hybrid"
+        info, instruction if system != "rules" else "", hosted=system == "hybrid"
     )
     actual = {(op.type, op.column) for op in plan.operations}
     output, _, _ = engine.execute(names, dirty, info, plan)
@@ -113,6 +113,11 @@ def evaluate(case, system):
             else:
                 intact += 1
                 unintended += result != value
+    # Compare retained IDs independently of missed repairs. Unexpected row loss
+    # must still fail, even when the remaining IDs are an unchanged prefix.
+    retained = dirty
+    if ("remove_exact_duplicates", 0) in actual & expected:
+        retained = list(dict.fromkeys(map(tuple, dirty)))
     return {
         "domain": domain,
         "family": family,
@@ -121,12 +126,14 @@ def evaluate(case, system):
         "tp": len(actual & expected),
         "fp": len(actual - expected),
         "fn": len(expected - actual),
-        "instruction_pass": actual == expected
+        "instruction_pass": (system != "scoped" or trace["mode"] == "scoped")
+        and actual == expected
         and len(rows) == len(targets)
         and unintended == 0
         and repairs == fixed,
         "protected": all(
-            row[0] == dirty[i][0] for i, row in enumerate(rows) if i < len(dirty)
+            [row[j] for row in rows] == [row[j] for row in retained]
+            for j in info["protected"]
         ),
         "lost_rows": max(0, len(targets) - len(rows)),
         "repairs": repairs,
@@ -170,7 +177,9 @@ def summary(results):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--system", choices=["rules", "hybrid"], default="rules")
+    parser.add_argument(
+        "--system", choices=["rules", "scoped", "hybrid"], default="rules"
+    )
     parser.add_argument("--split", choices=list(SPLITS), default="test")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--budget", type=float, default=1)
