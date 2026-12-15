@@ -7,7 +7,7 @@ Upload a CSV, inspect quality issues, choose transformations and review a row-le
 Start Docker Compose with `docker compose up --build` and visit [the workspace](http://localhost:3000/workspace). This starts the Next.js app, FastAPI, PostgreSQL, Redis and a Celery worker with a shared artifact volume. For private S3-compatible storage run `docker compose -f compose.yaml -f compose.minio.yaml up --build`. Compose credentials are intended for local development.
 
 1. Choose **Try sample**. Inspect leading zeros in the customer ID and the ambiguous date.
-2. Remove unwanted steps or edit the parameters. Optionally enable hosted AI and ask “Only trim the name column. Preserve duplicates and dates.”
+2. Remove unwanted steps or edit the parameters. Try “Only trim the name column. Preserve duplicates and dates.” with **Apply local instruction**. Preview the result before approval.
 3. Select **Preview changes**. Compare the retained row count and each changed field. Confirm any duplicate removal, imputation or category mapping individually.
 4. Select **Approve preview** and download the CSV, audit report or cleaning recipe. A recipe import requires matching headers in the same order and a fresh preview. Reopen a dataset to access previously approved versions.
 
@@ -47,6 +47,10 @@ npm --prefix frontend run dev
 Local defaults use SQLite, local files and background tasks. Set `FORMATA_BACKEND` in the Next.js server environment if the API is on another host. The in-process mode is for local iteration. Use the worker stack for recovery from interrupted jobs.
 
 ## AI planner
+
+Local instructions support “Only trim whitespace”, “Trim name” (a unique column), and “Keep duplicates”. Trimming replaces the draft with matching trims and respects protected columns. Keeping duplicates removes just the deduplication step. Unsupported local instructions leave the draft intact and preview stays disabled until you apply or clear the instruction.
+
+Hosted refinements must match recognized local restrictions. Request removal with a separate sentence such as “Remove exact duplicates.” Ambiguous or conflicting requests can require manual edits. Review the plan before approving, especially for free-form requests outside the local vocabulary.
 
 Set `OPENAI_API_KEY` in the worker environment or the root Compose `.env` using [.env.example](.env.example). Hosted inference also requires the user to enable it in the plan editor. An unavailable provider leaves the current plan available for manual review. The model defaults to `gpt-4.1-mini`. Adjust `FORMATA_MODEL`, `INPUT_PER_MILLION` and `OUTPUT_PER_MILLION` for the configured provider and pricing. Cost estimates use USD per million input and output tokens.
 
@@ -119,6 +123,8 @@ node frontend/e2e/workspace.mjs
 Start both services before running the browser test. Set `CHROMIUM_PATH` to use an installed browser. The [CI workflow](.github/workflows/workspace.yml) includes a manually enabled paid inference run.
 
 The [benchmark](backend/evals/runner.py) deterministically generates 100 synthetic tables and two requests per table across ten categories. There are 60 development, 20 validation and 20 test tables. They share generator logic and two instruction templates. These fixtures measure regression behavior on known cases. Wider natural-language generalization needs independently authored examples.
+
+Run `python -m evals.runner --system scoped` for the offline instruction check. All 20 trim-only test requests passed with zero extra removals or protected changes. The local parser abstains on the 20 multi-action requests, so overall agreement is 50% and action recall is 22.5%. Abstentions count as failures even on clean tables. The protected-value check compares every protected column including retained row counts.
 
 For a paid model comparison run `python -m evals.runner --system hybrid --split test --repeats 3 --budget 1`. The runner checks estimated cumulative spend between cases and stops on model fallback. The last request can cross the threshold. Review the CSV cases, JSON aggregates and Markdown summaries under `eval-results/`.
 

@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from .engine import Operation, Plan, validate
+from .scope import check_scope, local_plan
 
 PROMPT_VERSION = "planner_v1"
 PROMPT = Path(__file__).with_name(PROMPT_VERSION + ".txt").read_text()
@@ -137,10 +138,16 @@ def suggest(info, instruction="", hosted=False, current=None):
             else rules(info)
         )
     )
+    allowed = (
+        local_plan(info, instruction, current, rules(info)) if instruction else None
+    )
     if not hosted or not os.getenv("OPENAI_API_KEY"):
+        if allowed is not None:
+            trace["mode"] = "scoped"
+            return allowed, questions, trace
         if instruction or hosted:
             questions.append(
-                "Instructions require a configured hosted model. Edit the proposed steps manually."
+                "Instruction unavailable. Review the unchanged steps or edit manually."
             )
         return fallback, questions, trace
     from openai import OpenAI
@@ -186,6 +193,15 @@ def suggest(info, instruction="", hosted=False, current=None):
                 break
             try:
                 plan = compile_answer(answer, info)
+                if instruction and (
+                    answer.questions or (current and not plan.operations)
+                ):
+                    return (
+                        fallback,
+                        answer.questions or ["No supported changes. Draft retained."],
+                        trace,
+                    )
+                check_scope(plan, instruction, allowed)
                 if current:
                     plan.protected = sorted(set(current.protected + plan.protected))
                     validate(plan, info)
