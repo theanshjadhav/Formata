@@ -22,6 +22,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install pytest httpx
+      - name: Pull official images with an ECR Public fallback for Docker Hub limits
+        run: |
+          for image in python:3.12-slim node:24-slim postgres:16-alpine redis:7-alpine; do
+            if ! docker pull "$image"; then
+              docker pull "public.ecr.aws/docker/library/$image"
+              docker tag "public.ecr.aws/docker/library/$image" "$image"
+            fi
+          done
       - run: docker compose build --no-cache
       - run: docker compose up -d --no-build --wait --wait-timeout 120
       - run: python -m pytest -qs backend/tests/compose/check_install.py
