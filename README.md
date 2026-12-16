@@ -116,6 +116,19 @@ frontend/node_modules/.bin/playwright install chromium
 node frontend/e2e/workspace.mjs
 ```
 
+The workspace CI Compose job uses a fresh Ubuntu runner and synthetic CSV. It queues analysis with the worker stopped, starts the worker, previews a cleanup, restarts the stack and compares the approved download against the original preview SHA-256. It also checks that approval requires duplicate-removal confirmation. This covers local volume storage. The optional MinIO overlay needs separate verification.
+
+To reproduce on a disposable runner with port 3000 free, install pytest and httpx and run the following from the repository root. This test stops and starts its Compose project. Use a new project name each time.
+
+```bash
+export COMPOSE_PROJECT_NAME="formata-check-$(date +%s)"
+export OPENAI_API_KEY=""
+docker compose build --no-cache
+docker compose up -d --no-build --wait --wait-timeout 120
+python -m pytest -qs backend/tests/compose/check_install.py
+docker compose stop
+```
+
 Start both services before running the browser test. Set `CHROMIUM_PATH` to use an installed browser. The [CI workflow](.github/workflows/workspace.yml) includes a manually enabled paid inference run.
 
 The [benchmark](backend/evals/runner.py) deterministically generates 100 synthetic tables and two requests per table across ten categories. There are 60 development, 20 validation and 20 test tables. They share generator logic and two instruction templates. These fixtures measure regression behavior on known cases. Wider natural-language generalization needs independently authored examples.
