@@ -6,6 +6,7 @@ import json
 import random
 import statistics
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.workspace import engine, planner
@@ -85,16 +86,35 @@ def cases(split):
                 yield domain, family, names, dirty, instruction, actions
 
 
-def evaluate(case, system):
-    domain, family, names, dirty, instruction, expected = case
-    start = time.perf_counter()
-    info = engine.profile(names, dirty)
-    plan, _questions, trace = planner.suggest(
-        info, instruction if system == "hybrid" else "", hosted=system == "hybrid"
-    )
-    actual = {(op.type, op.column) for op in plan.operations}
-    output, _, _ = engine.execute(names, dirty, info, plan)
-    _headers, rows = engine.parse(output)
+@dataclass
+class AuthoredLabel:
+    alternatives: list[set[tuple[str, int]]]
+    targets: list[list[str]]
+
+
+def authored_cases(split):
+    """Each family supplies headers, source rows and independently labeled requests."""
+    fixtures = json.loads(Path(__file__).with_name("authored.json").read_text())
+    for domain, names, rows, requests in fixtures[split]:
+        for instruction, labels, target in requests:
+            alternatives = [
+                {
+                    (action, int(column))
+                    for action, column in (item.split(":") for item in label)
+                }
+                for label in labels
+            ]
+            yield (
+                domain,
+                domain,
+                names,
+                rows,
+                instruction,
+                AuthoredLabel(alternatives, rows if target is None else target),
+            )
+
+
+def generated_targets(dirty, expected):
     targets = [row.copy() for row in dirty]
     if ("remove_exact_duplicates", 0) in expected:
         targets = [list(row) for row in dict.fromkeys(map(tuple, targets))]
@@ -103,6 +123,26 @@ def evaluate(case, system):
             row[1] = row[1].strip()
         if ("normalize_date", 2) in expected and row[2].startswith("2025/"):
             row[2] = row[2].replace("/", "-")
+    return targets
+
+
+def evaluate(case, system):
+    domain, family, names, dirty, instruction, labels = case
+    start = time.perf_counter()
+    info = engine.profile(names, dirty)
+    plan, _questions, trace = planner.suggest(
+        info, instruction if system == "hybrid" else "", hosted=system == "hybrid"
+    )
+    actual = {(op.type, op.column) for op in plan.operations}
+    output, _, _ = engine.execute(names, dirty, info, plan)
+    _headers, rows = engine.parse(output)
+    if isinstance(labels, AuthoredLabel):
+        # A whole allowed plan must match. Break distance ties in fixture order.
+        expected = min(labels.alternatives, key=lambda actions: len(actual ^ actions))
+        targets = labels.targets
+    else:
+        expected = labels
+        targets = generated_targets(dirty, expected)
     repairs = fixed = unintended = intact = 0
     for i, target in enumerate(targets):
         for j, value in enumerate(target):
@@ -126,7 +166,9 @@ def evaluate(case, system):
         and unintended == 0
         and repairs == fixed,
         "protected": all(
-            row[0] == dirty[i][0] for i, row in enumerate(rows) if i < len(dirty)
+            row[j] == original[j]
+            for row, original in zip(rows, dirty)
+            for j in info["protected"]
         ),
         "lost_rows": max(0, len(targets) - len(rows)),
         "repairs": repairs,
@@ -170,15 +212,19 @@ def summary(results):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--suite", choices=["generated", "authored"], default="generated"
+    )
     parser.add_argument("--system", choices=["rules", "hybrid"], default="rules")
     parser.add_argument("--split", choices=list(SPLITS), default="test")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--budget", type=float, default=1)
     parser.add_argument("--output", type=Path, default=Path("eval-results"))
     args = parser.parse_args()
+    source = authored_cases if args.suite == "authored" else cases
     results = []
     for _ in range(args.repeats):
-        for case in cases(args.split):
+        for case in source(args.split):
             if sum(r["cost"] for r in results) >= args.budget:
                 raise SystemExit("Reached evaluation spending threshold")
             item = evaluate(case, args.system)
@@ -192,11 +238,13 @@ def main():
         "split": args.split,
         "summary": summary(results),
         "domains": {
-            d: summary([r for r in results if r["domain"] == d]) for d in DOMAINS
+            d: summary([r for r in results if r["domain"] == d])
+            for d in dict.fromkeys(r["domain"] for r in results)
         },
     }
     args.output.mkdir(parents=True, exist_ok=True)
-    base = args.output / (args.system + "-" + args.split)
+    prefix = "authored-" if args.suite == "authored" else ""
+    base = args.output / (prefix + args.system + "-" + args.split)
     base.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n")
     with base.with_suffix(".csv").open("w") as f:
         writer = csv.DictWriter(f, fieldnames=results[0])
