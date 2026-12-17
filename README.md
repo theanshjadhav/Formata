@@ -118,7 +118,11 @@ node frontend/e2e/workspace.mjs
 
 Start both services before running the browser test. Set `CHROMIUM_PATH` to use an installed browser. The [CI workflow](.github/workflows/workspace.yml) includes a manually enabled paid inference run.
 
-The [benchmark](backend/evals/runner.py) deterministically generates 100 synthetic tables and two requests per table across ten categories. There are 60 development, 20 validation and 20 test tables. They share generator logic and two instruction templates. These fixtures measure regression behavior on known cases. Wider natural-language generalization needs independently authored examples.
+The [benchmark](backend/evals/runner.py) deterministically generates 100 synthetic tables and two requests per table across ten categories. There are 60 development, 20 validation and 20 test tables. They share generator logic and two instruction templates. These fixtures measure regression behavior on known cases. Use the separate [authored fixtures](backend/evals/authored.json) to probe natural instructions without changing the published baseline.
+
+Run `python -m evals.runner --suite authored --split test` with the same environment. Repeat with `dev` and `validation` for the other families. Each split has three distinct schemas with two requests each. The 18 synthetic requests cover paraphrases, conflicting constraints, injection text in cells, ambiguous dates and legitimate repeated purchases. Reports use the `authored-` prefix. These small sets are regression probes and cannot establish generalization or hosted model safety.
+
+Each family lists its name, headers, source rows and requests. Each request specifies text, allowed complete action sets (zero-based `action:column`) and expected rows (`null` means unchanged). For example, `[[], ["flag_invalid:1"]]` accepts either no action or a warning without rewriting the date. The closest allowed set by symmetric difference supplies error counts, with ties resolved in fixture order. Passing requires an exact allowed set and matching output cells and row count. The protected metric checks identifiers on surviving rows. Read it alongside lost rows to catch unwanted deduplication.
 
 For a paid model comparison run `python -m evals.runner --system hybrid --split test --repeats 3 --budget 1`. The runner checks estimated cumulative spend between cases and stops on model fallback. The last request can cross the threshold. Review the CSV cases, JSON aggregates and Markdown summaries under `eval-results/`.
 
