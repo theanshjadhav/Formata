@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   FileSpreadsheet,
+  SlidersHorizontal,
   Upload,
   ArrowRight,
   ShieldCheck,
@@ -226,32 +227,39 @@ export default function Workspace() {
       );
     setOffset(next);
   }
+  const controls = (
+    <div className="actions">
+      <button onClick={() => upload(new File([sample], "customers.csv"))}>
+        Try sample
+      </button>
+      <label className="primary">
+        <Upload size={16} /> Upload CSV
+        <input
+          className="sr-only"
+          type="file"
+          accept=".csv"
+          onChange={(e) => {
+            if (e.target.files?.[0]) upload(e.target.files[0]);
+            e.target.value = "";
+          }}
+        />
+      </label>
+    </div>
+  );
   return (
     <main className="studio" inert={!!busy}>
-      <div className="bar">
+      <div className={info ? "bar" : "welcome"}>
         <div>
-          <h1>Cleaning workspace</h1>
+          <h1>
+            Cleaning <em>workspace</em>
+          </h1>
           <p>
-            CSV · Up to 25 MB · Private to this browser session for 24 hours
+            {info
+              ? "Review each change before you download."
+              : "Upload a CSV to find issues, review fixes and download a clean copy."}
           </p>
         </div>
-        <div className="actions">
-          <button onClick={() => upload(new File([sample], "customers.csv"))}>
-            Try sample
-          </button>
-          <label className="primary">
-            <Upload size={16} /> Upload CSV
-            <input
-              hidden
-              type="file"
-              accept=".csv"
-              onChange={(e) => {
-                if (e.target.files?.[0]) upload(e.target.files[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </div>
+        {info && controls}
       </div>
       {busy && <p role="status">{busy}…</p>}
       {error && <p role="alert">{error}</p>}
@@ -265,18 +273,16 @@ export default function Workspace() {
               if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]);
             }}
           >
-            <FileSpreadsheet size={42} />
+            <div className="file-art">
+              <FileSpreadsheet size={34} strokeWidth={1.6} />
+            </div>
             <h2>Drop a CSV here</h2>
-            <p>
-              Inspect issues, review suggested fixes and approve the changes you
-              want to keep.
-            </p>
-            <button
-              className="primary"
-              onClick={() => upload(new File([sample], "customers.csv"))}
-            >
-              Explore sample data <ArrowRight size={16} />
-            </button>
+            <p>UTF-8 CSV · Up to 25 MB</p>
+            {controls}
+            <small>
+              <ShieldCheck size={15} /> Private to this browser session for 24
+              hours
+            </small>
           </section>
         )}
         {!info &&
@@ -411,7 +417,9 @@ export default function Workspace() {
                             : names[item.column]}{" "}
                           · {label(item.kind)}
                         </span>
-                        <strong>{item.count} rows</strong>
+                        <strong>
+                          {item.count} {item.count === 1 ? "row" : "rows"}
+                        </strong>
                       </div>
                     ))}
                     {!info.issues.length && (
@@ -521,7 +529,9 @@ export default function Workspace() {
               </div>
               <section className="plan">
                 <div className="bar">
-                  <h2>Cleaning plan</h2>
+                  <h2>
+                    <SlidersHorizontal size={18} /> Cleaning plan
+                  </h2>
                   <small>
                     {draft.trace.mode} · {draft.trace.tokens} tokens
                   </small>
@@ -548,6 +558,7 @@ export default function Workspace() {
                 ) : (
                   <>
                     <textarea
+                      aria-label="Cleaning instructions"
                       placeholder="E.g. Flag missing salaries and preserve IDs"
                       value={instruction}
                       onChange={(e) => setInstruction(e.target.value)}
@@ -572,13 +583,18 @@ export default function Workspace() {
                           );
                           const next = await request<Draft>("plans/" + id);
                           setDraft(next);
-                          if(next.trace.mode==="ai")setInstruction("");
+                          if (next.trace.mode === "ai") setInstruction("");
                         })
                       }
                     >
                       Suggest changes with AI
                     </button>
-                    {instruction.trim() && <p>Apply your instruction with AI or clear it to preview the current steps.</p>}
+                    {instruction.trim() && (
+                      <p>
+                        Apply your instruction with AI or clear it to preview
+                        the current steps.
+                      </p>
+                    )}
                     {draft.questions.map((q, i) => (
                       <p className="note" key={i}>
                         {q}
@@ -645,7 +661,8 @@ export default function Workspace() {
                           )
                           .map((issue) => (
                             <p key={issue.id}>
-                              {issue.count} rows · {label(issue.kind)}
+                              {issue.count} {issue.count === 1 ? "row" : "rows"}{" "}
+                              · {label(issue.kind)}
                             </p>
                           ))}
                         {choices[step.type]?.length > 0 && (

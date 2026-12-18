@@ -74,7 +74,11 @@
   --radius: 0.625rem;
   --scrollbar-track: var(--background);
   --scrollbar-thumb: color-mix(in oklch, var(--foreground) 35%, transparent);
-  --scrollbar-thumb-hover: color-mix(in oklch, var(--foreground) 50%, transparent);
+  --scrollbar-thumb-hover: color-mix(
+    in oklch,
+    var(--foreground) 50%,
+    transparent
+  );
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.141 0.005 285.823);
   --sidebar-primary: oklch(0.21 0.006 285.885);
@@ -111,7 +115,11 @@
   --chart-5: oklch(0.645 0.246 16.439);
   --scrollbar-track: var(--background);
   --scrollbar-thumb: color-mix(in oklch, var(--foreground) 75%, transparent);
-  --scrollbar-thumb-hover: color-mix(in oklch, var(--foreground) 88%, transparent);
+  --scrollbar-thumb-hover: color-mix(
+    in oklch,
+    var(--foreground) 88%,
+    transparent
+  );
   --sidebar: oklch(0.21 0.006 285.885);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -154,5 +162,174 @@
 
   .themed-scrollbar::-webkit-scrollbar-thumb:hover {
     background-color: var(--scrollbar-thumb-hover);
+  }
+}
+
+/* Shared app chrome and tool pages */
+:root {
+  --blue: #2755ed;
+  --primary: var(--blue);
+  --foreground: #101626;
+  --card-foreground: var(--foreground);
+  --muted-foreground: #505d73;
+  --muted: #f5f8ff;
+  --border: #dfe6f3;
+  --input: var(--border);
+  --ring: var(--blue);
+}
+:root.dark {
+  --blue: #92adff;
+  --primary: #345de0;
+  --primary-foreground: white;
+  --background: #0c1221;
+  --foreground: #f4f6ff;
+  --card-foreground: var(--foreground);
+  --card: #141d30;
+  --muted: #1b2843;
+  --muted-foreground: #b3c0da;
+  --border: #2b3954;
+  --input: var(--border);
+}
+body {
+  font-family: Arial, sans-serif;
+}
+body:has(.app-header) {
+  min-height: 100vh;
+  background: linear-gradient(var(--background) 80px, var(--muted) 620px);
+}
+.app-flow {
+  position: absolute;
+  inset: 76px 0 auto;
+  height: 460px;
+  opacity: 0.52;
+  pointer-events: none;
+  mask-image: linear-gradient(black 65%, transparent);
+}
+.app-flow canvas {
+  width: 100%;
+  height: 100%;
+}
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--background) 94%, transparent);
+  backdrop-filter: blur(14px);
+}
+.app-header > div,
+.app-header nav,
+.app-header a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.app-header > div {
+  height: 76px;
+  max-width: 1280px;
+  margin: auto;
+  padding: 0 4%;
+}
+.app-header nav {
+  margin: auto;
+  gap: 4px;
+}
+.app-header nav a {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted-foreground);
+  padding: 10px 15px;
+  border-radius: 11px;
+}
+.app-header nav a:hover,
+.app-header nav a[aria-current] {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 9%, transparent);
+}
+.app-header button {
+  cursor: pointer;
+}
+:is(.job-page, .tool-page, .studio) {
+  position: relative;
+  width: min(92%, 1160px);
+  margin: clamp(32px, 5vw, 68px) auto 0;
+  padding-bottom: 70px;
+}
+:is(.tool-page, .job-page, .studio) h1 {
+  font-weight: 600;
+  font-size: clamp(34px, 4.4vw, 60px);
+  letter-spacing: -0.063em;
+  line-height: 1.1;
+  margin-bottom: 12px;
+}
+:is(.tool-page, .job-page, .studio) h1 em {
+  font:
+    italic 1.06em/1 Georgia,
+    "Times New Roman",
+    serif;
+  color: var(--blue);
+  letter-spacing: -0.06em;
+}
+.tool-page,
+.welcome {
+  text-align: center;
+}
+.tool-page {
+  max-width: 610px;
+}
+.tool-page > p,
+.studio .welcome p,
+.studio.benchmarks > p {
+  color: var(--muted-foreground);
+  font-size: 17px;
+  text-wrap: balance;
+  margin-bottom: 36px;
+}
+.surface,
+.job-page [data-slot="card"] {
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow:
+    0 12px 48px #23458f0d,
+    0 0 0 6px #709aff0e;
+  background: var(--card);
+}
+.surface {
+  padding: clamp(18px, 3vw, 36px);
+  text-align: left;
+}
+.job-page.surface {
+  margin-bottom: 50px;
+}
+.job-page h1 {
+  font-size: clamp(32px, 4vw, 48px);
+}
+:is(.tool-page, .job-page) [data-slot="button"][data-size="default"] {
+  min-height: 42px;
+  border-radius: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+@media (max-width: 767px) {
+  .app-header > div {
+    height: 66px;
+  }
+  .app-header > div > a {
+    margin-right: auto;
+  }
+  .app-header nav {
+    display: none;
+    position: absolute;
+    inset: 100% 0 auto;
+    background: var(--background);
+    border-block: 1px solid var(--border);
+    padding: 14px;
+    box-shadow: 0 18px 24px #1020500d;
+  }
+  .app-header nav[data-open="true"] {
+    display: grid;
+  }
+  .app-flow {
+    opacity: 0.25;
   }
 }

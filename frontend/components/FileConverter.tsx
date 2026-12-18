@@ -98,24 +98,24 @@ export function FileConverter({ onConvert }: FileConverterProps) {
 
   return (
     <div className="w-full max-w-2xl space-y-6 flex flex-col items-center">
-      <div className="w-full flex items-center gap-4">
-        <Label htmlFor="file-input" className="whitespace-nowrap">Select File:</Label>
+      <div className="w-full grid gap-2">
+        <Label htmlFor="file-input" className="whitespace-nowrap">Source file</Label>
         <Input
           id="file-input"
           type="file"
           accept=".csv,.json"
           onChange={handleFileChange}
-          className="flex-1"
+          className="w-full min-w-0 h-11"
         />
       </div>
 
-      <div className="w-full flex items-center gap-4">
-        <Label htmlFor="target-format" className="whitespace-nowrap">Convert To:</Label>
+      <div className="w-full grid gap-2">
+        <Label htmlFor="target-format" className="whitespace-nowrap">Convert to</Label>
         <Select
           value={targetFormat}
           onValueChange={(value) => setTargetFormat(value as 'csv' | 'json')}
         >
-          <SelectTrigger id="target-format" className="flex-1">
+          <SelectTrigger id="target-format" className="w-full min-w-0 h-11">
             <SelectValue placeholder="Select format" />
           </SelectTrigger>
           <SelectContent>
@@ -135,7 +135,7 @@ export function FileConverter({ onConvert }: FileConverterProps) {
         <Button
           onClick={handleConvert}
           disabled={!selectedFile || isConverting}
-          className="w-full max-w-xs"
+          className="w-full"
         >
           {isConverting ? 'Converting...' : 'Convert'}
         </Button>
@@ -144,7 +144,7 @@ export function FileConverter({ onConvert }: FileConverterProps) {
           <Button 
             variant="outline" 
             onClick={handleDownload}
-            className="w-full max-w-xs"
+            className="w-full"
           >
             Download
           </Button>

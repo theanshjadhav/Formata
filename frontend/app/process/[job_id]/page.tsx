@@ -118,8 +118,8 @@ export default function ProcessPage({ params }: ProcessPageProps) {
   }
 
   return (
-    <div className="container mx-auto mt-16 sm:mt-20 px-4 sm:px-6 max-w-4xl">
-      <h1 className="text-2xl sm:text-3xl font-bold mb-4 sm:mb-6">Processing Job</h1>
+    <main className="job-page surface">
+      <h1>Processing <em>job</em></h1>
 
       <p className="text-muted-foreground mb-4 sm:mb-6 break-all">Job ID: {job_id}</p>
 
@@ -173,7 +173,7 @@ export default function ProcessPage({ params }: ProcessPageProps) {
           <p className="text-xs opacity-75">Check the browser console for more details.</p>
         </div>
       )}
-    </div>
+    </main>
   );
 }
 

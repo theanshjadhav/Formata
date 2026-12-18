@@ -30,7 +30,9 @@ try {
   assert.match(csv, /00123,Alice,2025-01-14/);
   assert.equal(csv.trim().split("\n").length, 6);
   await page.goto(new URL("/benchmarks", page.url()).href);
-  await page.getByText("Cleaning benchmarks").waitFor();
+  await page
+    .getByRole("heading", { name: "Cleaning benchmarks", level: 1 })
+    .waitFor();
   console.log("Browser approval, download and benchmark checks passed.");
 } finally {
   await browser.close();
