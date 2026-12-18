@@ -11,6 +11,7 @@ import {
 import { motion } from "framer-motion"
 import { Menu, Moon, Sun } from "lucide-react"
 import Link from "next/link"
+import { usePathname } from "next/navigation"
 import { useEffect, useState } from "react"
 
 type Theme = "light" | "dark"
@@ -25,12 +26,15 @@ function getInitialTheme(): Theme {
 }
 
 export function Navbar() {
+  const pathname = usePathname()
   const [theme, setTheme] = useState<Theme>(getInitialTheme)
 
   useEffect(() => {
     localStorage.setItem("theme", theme)
     document.documentElement.classList.toggle("dark", theme === "dark")
   }, [theme])
+
+  if (pathname === "/") return null
 
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark"
