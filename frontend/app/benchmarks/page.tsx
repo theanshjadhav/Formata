@@ -6,14 +6,29 @@ function percent(value: number | null) {
 }
 export default function Benchmarks() {
   return (
-    <main className="studio">
-      <h1>Cleaning benchmarks</h1>
+    <main className="studio benchmarks">
+      <h1>
+        Cleaning <em>benchmarks</em>
+      </h1>
       <p>
         Rules-only baseline · {report.summary.cases} test requests across 20
         synthetic datasets
       </p>
+      <dl className="metrics">
+        {[
+          ["Requests passed", percent(report.summary.instruction_pass)],
+          ["Step precision", percent(report.summary.precision)],
+          ["Step recall", percent(report.summary.recall)],
+          ["Extra rows removed", report.summary.lost_rows],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
       <section>
-        <h2>How well do default suggestions match user intent?</h2>
+        <h2>Results by dataset</h2>
         <p>
           Each dataset gets two requests. One asks for general cleanup and one
           permits only trimming whitespace. Rules ignore free text, so default
@@ -41,7 +56,14 @@ export default function Benchmarks() {
                   <td>{name}</td>
                   <td>{percent(r.precision)}</td>
                   <td>{percent(r.recall)}</td>
-                  <td>{percent(r.instruction_pass)}</td>
+                  <td>
+                    <span className="pass-rate">
+                      <span aria-hidden="true">
+                        <i style={{ width: percent(r.instruction_pass) }} />
+                      </span>
+                      {percent(r.instruction_pass)}
+                    </span>
+                  </td>
                   <td>{r.lost_rows}</td>
                 </tr>
               ))}

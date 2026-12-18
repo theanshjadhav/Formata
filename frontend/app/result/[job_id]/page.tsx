@@ -66,17 +66,16 @@ export default function ResultPage({ params }: ResultPageProps) {
   const dashOffset = circumference - (qualityScore / 100) * circumference;
 
   return (
-    <div className="min-h-screen mt-22 pt-24 sm:pt-28 pb-16 px-4 sm:px-6 relative">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_0%,rgba(124,58,237,0.18)_0%,transparent_55%)]" />
+    <main className="job-page surface">
       <div className="max-w-6xl mx-auto">
         <div className="grid gap-6 lg:grid-cols-3">
-          <div className="lg:col-span-2">
+          <div className="lg:col-span-2 min-w-0">
             <div className="flex items-center gap-3 mb-4">
               <div className="size-9 rounded-full bg-primary/15 ring-1 ring-primary/25 flex items-center justify-center">
                 <div className="size-3 rounded-full bg-primary" />
               </div>
               <div>
-                <h1 className="text-2xl sm:text-3xl font-semibold leading-tight">Processing Complete</h1>
+                <h1>Processing <em>complete</em></h1>
                 <p className="text-sm sm:text-base text-muted-foreground">
                   Your dataset is now AI-ready and structured.
                 </p>
@@ -220,7 +219,7 @@ export default function ResultPage({ params }: ResultPageProps) {
               <Card>
                 <CardContent className="p-0">
                   <div className="px-4 sm:px-6 py-4 border-b bg-muted/30 flex items-center justify-between">
-                    <div className="text-sm font-semibold text-rose-300/90">BEFORE: RAW DATA</div>
+                    <div className="text-sm font-semibold text-rose-700 dark:text-rose-300">Raw data</div>
                     <div className="text-xs text-muted-foreground">
                       {result.beforeData?.rows?.length ?? 0} rows
                     </div>
@@ -234,7 +233,7 @@ export default function ResultPage({ params }: ResultPageProps) {
               <Card>
                 <CardContent className="p-0">
                   <div className="px-4 sm:px-6 py-4 border-b bg-muted/30 flex items-center justify-between">
-                    <div className="text-sm font-semibold text-emerald-300/90">AFTER: STRUCTURED DATA</div>
+                    <div className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">Structured data</div>
                     <div className="text-xs text-muted-foreground">
                       {result.afterData?.rows?.length ?? 0} rows
                     </div>
@@ -264,7 +263,7 @@ export default function ResultPage({ params }: ResultPageProps) {
           ) : null}
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 

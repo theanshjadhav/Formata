@@ -188,12 +188,12 @@ export default function PreviewPage({ params }: PreviewPageProps) {
   }
 
   return (
-    <div className="container mx-auto mt-16 sm:mt-20 px-4 sm:px-6 max-w-6xl">
+    <main className="job-page">
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap gap-3 items-center justify-between">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold mb-2">Preview Data</h1>
-            <p className="text-muted-foreground text-sm">Job ID: {job_id}</p>
+            <h1>Data <em>preview</em></h1>
+            <p className="text-muted-foreground text-sm break-all">Job ID: {job_id}</p>
           </div>
           <Button 
             onClick={handleContinueToProcess} 
@@ -234,7 +234,7 @@ export default function PreviewPage({ params }: PreviewPageProps) {
           </div>
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 
