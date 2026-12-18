@@ -4,6 +4,8 @@ Upload a CSV, inspect quality issues, choose transformations and review a row-le
 
 ## Try it
 
+The [home page](http://localhost:3000/) has an interactive example using synthetic orders. Toggle cleaning steps or compare the original and cleaned rows without uploading a file. Choose **Open workspace** to use your own CSV.
+
 Start Docker Compose with `docker compose up --build` and visit [the workspace](http://localhost:3000/workspace). This starts the Next.js app, FastAPI, PostgreSQL, Redis and a Celery worker with a shared artifact volume. For private S3-compatible storage run `docker compose -f compose.yaml -f compose.minio.yaml up --build`. Compose credentials are intended for local development.
 
 1. Choose **Try sample**. Inspect leading zeros in the customer ID and the ambiguous date.
@@ -113,6 +115,7 @@ python -m evals.runner --system rules --split test
 python -m evals.load
 npm --prefix frontend run build -- --webpack
 frontend/node_modules/.bin/playwright install chromium
+node frontend/e2e/landing.mjs
 node frontend/e2e/workspace.mjs
 ```
 
