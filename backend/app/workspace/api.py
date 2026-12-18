@@ -310,7 +310,14 @@ def approve(key: str, body: Approval, ctx=Depends(scope)):
         raise HTTPException(409, "Candidate checksum failed")
     plan.data = {**plan.data, "approved_preview": key}
     obj.data = {**data, "published": True}
-    ctx.session.commit()
+    try:
+        ctx.session.commit()
+    except StaleDataError:
+        # SQLite ignores FOR UPDATE. A concurrent approval of this same
+        # preview is an idempotent replay, but a plan edit is still a conflict.
+        ctx.session.rollback()
+        if not ctx.get(key, "preview").data.get("published"):
+            raise
     return {"id": key}
 
 
