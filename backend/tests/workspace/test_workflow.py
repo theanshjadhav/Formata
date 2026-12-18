@@ -1,16 +1,6 @@
-import os
-import tempfile
-
 import pytest
 from fastapi.testclient import TestClient
 from hypothesis import given, strategies as st
-
-storage = tempfile.TemporaryDirectory()
-os.environ.update(
-    DATABASE_URL="sqlite:///" + storage.name + "/test.db", FORMATA_STORAGE=storage.name
-)
-for name in ("REDIS_URL", "S3_BUCKET", "OPENAI_API_KEY"):
-    os.environ.pop(name, None)
 
 from app.workspace.api import app
 from app.workspace import engine, planner
