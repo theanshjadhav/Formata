@@ -16,7 +16,22 @@ try {
   );
   const button = (name) => page.getByRole("button", { name, exact: true });
   await button("Try sample").click();
+  const steps = page.locator(".step");
+  await steps.nth(2).getByRole("button", { name: "Reject" }).click();
+  await steps.nth(1).getByRole("button", { name: "Accept" }).click();
+  await steps.nth(2).locator("select").selectOption("dmy");
+  const saving = page.waitForRequest((r) => r.method() === "PATCH");
   await button("Preview changes").click();
+  const patch = (await saving).postDataJSON();
+  assert.equal(patch.revision, 1);
+  assert.deepEqual(patch.decisions, [
+    { index: 1, outcome: "accept" },
+    { index: 2, outcome: "reject" },
+    { index: 3, outcome: "edit" },
+  ]);
+  await page
+    .getByText("3 decisions · 33% accepted · 33% rejected · 33% edited")
+    .waitFor();
   await page.getByText("Review before publishing").waitFor();
   assert(await button("Approve preview").isDisabled());
   await page.getByLabel("Confirm this step").check();

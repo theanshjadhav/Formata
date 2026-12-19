@@ -3,6 +3,7 @@ import os
 import secrets
 import time
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import (
     BackgroundTasks,
@@ -252,12 +253,30 @@ def cancel(key: str, ctx=Depends(scope)):
     return public(obj)
 
 
+def reviewed_plan(obj, ctx):
+    counts = {"accept": 0, "reject": 0, "edit": 0}
+    rows = ctx.session.query(Record.data).filter_by(
+        kind="feedback", owner=ctx.owner, dataset=obj.dataset
+    )
+    for (data,) in rows:
+        # Older clients send a boolean via the operations endpoint.
+        outcome = data.get("outcome") or ("accept" if data["accepted"] else "reject")
+        counts[outcome] += 1
+    return {**public(obj), "feedback": counts}
+
+
 @app.get("/api/v1/plans/{key}")
 def get_plan(key: str, ctx=Depends(scope)):
-    return public(ctx.get(key, "plan"))
+    return reviewed_plan(ctx.get(key, "plan"), ctx)
+
+
+class Decision(BaseModel, extra="forbid"):
+    index: int = Field(ge=0, strict=True)
+    outcome: Literal["accept", "reject", "edit"]
 
 
 class Edit(BaseModel):
+    decisions: list[Decision] = Field(default_factory=list, max_length=200)
     revision: int
     plan: engine.Plan
 
@@ -268,9 +287,22 @@ def edit(key: str, body: Edit, ctx=Depends(scope)):
     if obj.revision != body.revision:
         raise HTTPException(409, "Stale plan")
     engine.validate(body.plan, profile(obj.dataset, ctx))
+    indices = {item.index for item in body.decisions}
+    if len(indices) != len(body.decisions) or any(
+        i >= len(obj.data["plan"]["operations"]) for i in indices
+    ):
+        raise ValueError("Duplicate or unknown recommendation")
+    for item in body.decisions:
+        record(
+            ctx.session,
+            "feedback",
+            obj.dataset,
+            ctx.owner,
+            {"plan": key, "revision": body.revision, **item.model_dump()},
+        )
     obj.data = {**obj.data, "plan": body.plan.model_dump(), "edit_id": uid()}
     ctx.session.commit()
-    return public(obj)
+    return reviewed_plan(obj, ctx)
 
 
 @app.post("/api/v1/plans/{key}/preview", status_code=202)

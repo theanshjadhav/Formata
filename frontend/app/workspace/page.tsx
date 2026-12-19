@@ -34,7 +34,11 @@ type Step = {
   mapping: Record<string, string>;
 };
 type Plan = { operations: Step[]; protected: number[] };
+type Outcome = "accept" | "reject" | "edit";
+type Review = { index: number; original: Step; outcome?: Outcome };
 type Draft = {
+  feedback: Record<Outcome, number>;
+  reviews?: Review[];
   id: string;
   revision: number;
   plan: Plan;
@@ -121,6 +125,30 @@ function save(data: unknown, name: string) {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
 }
+function recommendations(draft: Draft): Draft {
+  return {
+    ...draft,
+    reviews: draft.plan.operations.map((original, index) => ({
+      original,
+      index,
+    })),
+  };
+}
+
+function FeedbackSummary({ counts }: { counts: Record<Outcome, number> }) {
+  if (!counts) return null;
+  const total = counts.accept + counts.reject + counts.edit;
+  if (!total) return null;
+  const rate = (n: number) => Math.round((100 * n) / total);
+  return (
+    <p role="status">
+      This dataset · {total} {total === 1 ? "decision" : "decisions"} ·{" "}
+      {rate(counts.accept)}% accepted · {rate(counts.reject)}% rejected ·{" "}
+      {rate(counts.edit)}% edited
+    </p>
+  );
+}
+
 export default function Workspace() {
   const [files, setFiles] = useState<Dataset[]>([]);
   const [file, setFile] = useState<Dataset>();
@@ -140,6 +168,10 @@ export default function Workspace() {
   const [add, setAdd] = useState("trim_whitespace");
   const [column, setColumn] = useState(0);
   const steps = draft?.plan.operations || [];
+  // The editor only appends new steps. Removals shift visible positions,
+  // but decisions always refer to the unchanged server revision.
+  const reviews = draft?.reviews ?? [];
+  const visible = reviews.filter((r) => r.outcome !== "reject");
   const names = info?.columns.map((c) => c.name) || [];
   const report = preview?.report;
   useEffect(() => {
@@ -173,7 +205,7 @@ export default function Workspace() {
     const details = await request<Info>(path + "/profile");
     const table = await request<{ rows: string[][] }>(path + "/rows");
     const id = await run(path + "/plans");
-    setDraft(await request<Draft>("plans/" + id));
+    setDraft(recommendations(await request<Draft>("plans/" + id)));
     setInfo(details);
     setRows(table.rows);
   }
@@ -186,24 +218,39 @@ export default function Workspace() {
       await load(item);
     });
   }
-  function edit(plan: Plan) {
+  function edit(plan: Plan, nextReviews = reviews) {
     if (!draft) return;
-    setDraft({ ...draft, plan });
+    setDraft({ ...draft, plan, reviews: nextReviews });
     setPreview(undefined);
     setConfirmed([]);
   }
+  function decide(index: number, outcome?: Outcome) {
+    return reviews.map((r) => (r === visible[index] ? { ...r, outcome } : r));
+  }
   function update(index: number, patch: Partial<Step>) {
-    if (draft)
-      edit({
+    if (!draft) return;
+    const changed = { ...steps[index], ...patch };
+    const reverted =
+      JSON.stringify(changed) === JSON.stringify(visible[index]?.original);
+    edit(
+      {
         ...draft.plan,
-        operations: steps.map((s, i) => (i === index ? { ...s, ...patch } : s)),
-      });
+        operations: steps.map((s, i) => (i === index ? changed : s)),
+      },
+      decide(index, reverted ? undefined : "edit"),
+    );
   }
   async function persist() {
     if (!draft) throw Error("Load a dataset first");
     const saved = await request<Draft>(
       "plans/" + draft.id,
-      { revision: draft.revision, plan: draft.plan },
+      {
+        revision: draft.revision,
+        plan: draft.plan,
+        decisions: reviews.flatMap(({ index, outcome }) =>
+          outcome ? [{ index, outcome }] : [],
+        ),
+      },
       "PATCH",
     );
     setDraft(saved);
@@ -526,6 +573,7 @@ export default function Workspace() {
                     {draft.trace.mode} · {draft.trace.tokens} tokens
                   </small>
                 </div>
+                <FeedbackSummary counts={draft.feedback} />
                 {preview ? (
                   <button
                     onClick={() =>
@@ -571,14 +619,23 @@ export default function Workspace() {
                             { instruction, hosted },
                           );
                           const next = await request<Draft>("plans/" + id);
-                          setDraft(next);
-                          if(next.trace.mode==="ai")setInstruction("");
+                          setDraft(
+                            next.trace.mode === "ai"
+                              ? recommendations(next)
+                              : next,
+                          );
+                          if (next.trace.mode === "ai") setInstruction("");
                         })
                       }
                     >
                       Suggest changes with AI
                     </button>
-                    {instruction.trim() && <p>Apply your instruction with AI or clear it to preview the current steps.</p>}
+                    {instruction.trim() && (
+                      <p>
+                        Apply your instruction with AI or clear it to preview
+                        the current steps.
+                      </p>
+                    )}
                     {draft.questions.map((q, i) => (
                       <p className="note" key={i}>
                         {q}
@@ -610,22 +667,54 @@ export default function Workspace() {
                         </label>
                       ))}
                     </details>
+                    {reviews.length > 0 && (
+                      <p>
+                        Accept, reject or edit suggestions. Preview or refine to
+                        save decisions for this dataset. Untouched steps stay in
+                        the plan without a vote.
+                      </p>
+                    )}
                     {steps.map((step, i) => (
-                      <div className="step" key={i}>
+                      <div
+                        className="step"
+                        key={visible[i]?.index ?? "manual-" + i}
+                      >
                         <div className="bar">
                           <b>
                             {i + 1}. {label(step.type)}
                           </b>
+                          {visible[i] &&
+                            (visible[i].outcome === "edit" ? (
+                              <small>Edited</small>
+                            ) : (
+                              <button
+                                aria-pressed={visible[i].outcome === "accept"}
+                                onClick={() =>
+                                  edit(
+                                    draft.plan,
+                                    decide(
+                                      i,
+                                      visible[i].outcome ? undefined : "accept",
+                                    ),
+                                  )
+                                }
+                              >
+                                {visible[i].outcome ? "Accepted" : "Accept"}
+                              </button>
+                            ))}
                           <button
-                            aria-label="Remove step"
+                            aria-label={visible[i] ? "Reject" : "Remove step"}
                             onClick={() =>
-                              edit({
-                                ...draft.plan,
-                                operations: steps.filter((_, j) => i !== j),
-                              })
+                              edit(
+                                {
+                                  ...draft.plan,
+                                  operations: steps.filter((_, j) => i !== j),
+                                },
+                                decide(i, "reject"),
+                              )
                             }
                           >
-                            <X size={15} />
+                            {visible[i] ? "Reject" : <X size={15} />}
                           </button>
                         </div>
                         <small>
