@@ -243,3 +243,57 @@ def test_sdk_structured_output(monkeypatch):
     plan, _, trace = planner.suggest(info, "Only trim name", True)
     assert trace["mode"] == "ai", trace
     assert plan.operations == [engine.Operation(type="trim_whitespace", column=1)]
+
+
+def test_revision_feedback_is_atomic_private_and_scoped():
+    from sqlalchemy.orm import Session
+    from app.workspace.store import Record, db
+
+    with TestClient(app, headers={"x-formata": "workspace"}) as client:
+        key = client.post(
+            "/api/v1/datasets", files={"file": ("test.csv", sample)}
+        ).json()["id"]
+        path = "datasets/" + key
+        task(client, path + "/analyze")
+        plan = task(client, path + "/plans", json={})["result"]
+        url = "/api/v1/plans/" + plan
+        original = client.get(url).json()["plan"]
+        ops = original["operations"]
+        date = next(i for i, op in enumerate(ops) if op["type"] == "normalize_date")
+        decisions = [
+            {"index": 0, "outcome": "reject"},
+            {"index": 1, "outcome": "accept"},
+            {"index": date, "outcome": "edit"},
+        ]
+        assert date > 1
+        ops[date]["option"] = "dmy"
+        ops.pop(0)
+        body = {"revision": 1, "plan": original, "decisions": decisions}
+        for bad in [
+            decisions[0],
+            {"index": 999, "outcome": "edit"},
+            {"index": 2, "outcome": "Alice"},
+            {"index": 2, "outcome": "accept", "value": "Alice"},
+        ]:
+            assert (
+                client.patch(
+                    url, json={**body, "decisions": decisions + [bad]}
+                ).status_code
+                == 422
+            )
+        other = TestClient(app, headers={"x-formata": "workspace"})
+        assert other.get(url).status_code == 404
+        assert other.patch(url, json=body).status_code == 404
+        saved = client.patch(url, json=body).json()
+        assert saved["revision"] == 2
+        assert client.patch(url, json=body).status_code == 409
+        counts = {"accept": 1, "reject": 1, "edit": 1}
+        assert saved["feedback"] == client.get(url).json()["feedback"] == counts
+        with Session(db) as session:
+            rows = session.query(Record).filter_by(dataset=key, kind="feedback").all()
+            assert sorted([r.data for r in rows], key=lambda d: d["index"]) == [
+                {"plan": plan, "revision": 1, **decision} for decision in decisions
+            ]
+        legacy = "/api/v1/operations/" + plan + "/feedback?index=0&accepted=true"
+        assert client.post(legacy).json() == {"saved": True}
+        assert client.get(url).json()["feedback"] == {**counts, "accept": 2}
