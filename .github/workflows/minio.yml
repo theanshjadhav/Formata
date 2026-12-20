@@ -26,7 +26,16 @@ jobs:
               docker tag "public.ecr.aws/docker/library/$image" "$image"
             fi
           done
-      - run: docker compose up -d --build --wait --wait-timeout 150 api worker
+      - name: Use MinIO's Docker Hub mirror if Quay is unavailable
+        run: |
+          for image in $(docker compose config --images storage bucket); do
+            if ! docker pull "$image"; then
+              mirror="${image#quay.io/}"
+              docker pull "$mirror"
+              docker tag "$mirror" "$image"
+            fi
+          done
+      - run: docker compose up -d --build --pull never --wait --wait-timeout 150 api worker
       - name: Check worker, candidate download, deletion and expiration
         run: |
           docker compose exec -T api python - < backend/tests/compose/check_minio.py
