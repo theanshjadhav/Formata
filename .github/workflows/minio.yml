@@ -26,15 +26,39 @@ jobs:
               docker tag "public.ecr.aws/docker/library/$image" "$image"
             fi
           done
-      - name: Use MinIO's Docker Hub mirror if Quay is unavailable
+      # The retired public images may no longer be pullable. Build the
+      # overlay's server release and a pinned client on this runner only.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+          cache: false
+      - name: Build local MinIO images from verified release commits
+        env:
+          CGO_ENABLED: "0"
         run: |
-          for image in $(docker compose config --images storage bucket); do
-            if ! docker pull "$image"; then
-              mirror="${image#quay.io/}"
-              docker pull "$mirror"
-              docker tag "$mirror" "$image"
-            fi
-          done
+          build_minio_image() {
+            local name="$1" release="$2" commit="$3"
+            local src="$RUNNER_TEMP/src-$name" context="$RUNNER_TEMP/image-$name"
+            git clone -q --depth 1 --branch "$release" "https://github.com/minio/$name.git" "$src"
+            test "$(git -C "$src" rev-parse HEAD)" = "$commit"
+            mkdir "$context"
+            (cd "$src" && go build -o "$context/$name" .)
+            docker build -t "local/$name:test" -f - "$context" <<EOF
+          FROM python:3.12-slim
+          COPY $name /usr/local/bin/$name
+          ENTRYPOINT ["/usr/local/bin/$name"]
+          EOF
+          }
+          build_minio_image minio RELEASE.2025-09-07T16-13-09Z 07c3a429bfed433e49018cb0f78a52145d4bedeb
+          build_minio_image mc RELEASE.2025-08-13T08-35-41Z 7394ce0dd2a80935aded936b09fa12cbb3cb8096
+          cat > "$RUNNER_TEMP/local-images.yaml" <<'EOF'
+          services:
+            storage:
+              image: local/minio:test
+            bucket:
+              image: local/mc:test
+          EOF
+          echo "COMPOSE_FILE=$COMPOSE_FILE:$RUNNER_TEMP/local-images.yaml" >> "$GITHUB_ENV"
       - run: docker compose up -d --build --pull never --wait --wait-timeout 150 api worker
       - name: Check worker, candidate download, deletion and expiration
         run: |

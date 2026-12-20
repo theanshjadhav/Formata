@@ -143,6 +143,6 @@ The current release uses anonymous sessions, string-based CSV processing and pag
 
 ### MinIO lifecycle check
 
-The [MinIO workflow](.github/workflows/minio.yml) starts the API and Celery worker with the optional storage overlay on a fresh runner. It publishes two synthetic CSVs, compares both downloads with their stored candidates and preview hashes, deletes one dataset and verifies that the other remains readable. It then backdates the second dataset by 24 hours and one second and requests normal worker cleanup. Both checks verify the entire bucket inventory and the removed dataset's database records.
+The [MinIO workflow](.github/workflows/minio.yml) starts the API and Celery worker with the optional storage overlay on a fresh runner. CI builds the MinIO server and client from pinned upstream commits because the original images may be unavailable. It publishes two synthetic CSVs, compares both downloads with their stored candidates and preview hashes, deletes one dataset and verifies that the other remains readable. It then backdates the second dataset by 24 hours and one second and requests normal worker cleanup. Both checks verify the entire bucket inventory and the removed dataset's database records.
 
 Use a disposable project with an empty database and bucket. The test changes synthetic records and invokes the worker's cleanup task. It requires no external AWS account or hosted AI key.
