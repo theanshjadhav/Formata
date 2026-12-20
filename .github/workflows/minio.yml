@@ -1,0 +1,70 @@
+name: MinIO lifecycle
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/minio.yml"
+      - "compose*.yaml"
+      - "backend/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: compose.yaml:compose.minio.yaml
+      COMPOSE_PROJECT_NAME: formata-minio-${{ github.run_id }}-${{ github.run_attempt }}
+      OPENAI_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare base images with a public mirror for Docker Hub limits
+        run: |
+          for image in python:3.12-slim postgres:16-alpine redis:7-alpine; do
+            if ! docker pull "$image"; then
+              docker pull "public.ecr.aws/docker/library/$image"
+              docker tag "public.ecr.aws/docker/library/$image" "$image"
+            fi
+          done
+      # The retired public images may no longer be pullable. Build the
+      # overlay's server release and a pinned client on this runner only.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+          cache: false
+      - name: Build local MinIO images from verified release commits
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          build_minio_image() {
+            local name="$1" release="$2" commit="$3"
+            local src="$RUNNER_TEMP/src-$name" context="$RUNNER_TEMP/image-$name"
+            git clone -q --depth 1 --branch "$release" "https://github.com/minio/$name.git" "$src"
+            test "$(git -C "$src" rev-parse HEAD)" = "$commit"
+            mkdir "$context"
+            (cd "$src" && go build -o "$context/$name" .)
+            docker build -t "local/$name:test" -f - "$context" <<EOF
+          FROM python:3.12-slim
+          COPY $name /usr/local/bin/$name
+          ENTRYPOINT ["/usr/local/bin/$name"]
+          EOF
+          }
+          build_minio_image minio RELEASE.2025-09-07T16-13-09Z 07c3a429bfed433e49018cb0f78a52145d4bedeb
+          build_minio_image mc RELEASE.2025-08-13T08-35-41Z 7394ce0dd2a80935aded936b09fa12cbb3cb8096
+          cat > "$RUNNER_TEMP/local-images.yaml" <<'EOF'
+          services:
+            storage:
+              image: local/minio:test
+            bucket:
+              image: local/mc:test
+          EOF
+          echo "COMPOSE_FILE=$COMPOSE_FILE:$RUNNER_TEMP/local-images.yaml" >> "$GITHUB_ENV"
+      - run: docker compose up -d --build --pull never --wait --wait-timeout 150 api worker
+      - name: Check worker, candidate download, deletion and expiration
+        run: |
+          docker compose exec -T api python -m pip install --no-cache-dir --target /tmp/check-deps httpx==0.28.1
+          docker compose exec -T -e PYTHONPATH=/tmp/check-deps api python - < backend/tests/compose/check_minio.py
+      - if: failure()
+        run: docker compose ps -a
+      - if: always()
+        run: docker compose stop

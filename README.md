@@ -140,3 +140,9 @@ Single local engine run with 20 columns, two changes per record and no model or 
 The original API remains at `app.main:app` with its own configuration and dependencies. Its [manual API](backend/API.md) and legacy frontend routes are separate from the new workspace. Legacy vector export uses offline scikit-learn feature hashing. The workspace container serves the versioned API and CSV/JSON conversion. The existing Azure workflow builds the legacy backend image.
 
 The current release uses anonymous sessions, string-based CSV processing and paginated review. Account login, semantic entity resolution, multi-file reconciliation, persistent model traces in Langfuse and public deployment remain future work.
+
+### MinIO lifecycle check
+
+The [MinIO workflow](.github/workflows/minio.yml) starts the API and Celery worker with the optional storage overlay on a fresh runner. CI builds the MinIO server and client from pinned upstream commits because the original images may be unavailable. It publishes two synthetic CSVs, compares both downloads with their stored candidates and preview hashes, deletes one dataset and verifies that the other remains readable. It then backdates the second dataset by 24 hours and one second and requests normal worker cleanup. Both checks verify the entire bucket inventory and the removed dataset's database records.
+
+Use a disposable project with an empty database and bucket. The test changes synthetic records and invokes the worker's cleanup task. It requires no external AWS account or hosted AI key.
