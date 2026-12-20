@@ -1,0 +1,36 @@
+name: MinIO lifecycle
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/minio.yml"
+      - "compose*.yaml"
+      - "backend/**"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_FILE: compose.yaml:compose.minio.yaml
+      COMPOSE_PROJECT_NAME: formata-minio-${{ github.run_id }}-${{ github.run_attempt }}
+      OPENAI_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare base images with a public mirror for Docker Hub limits
+        run: |
+          for image in python:3.12-slim postgres:16-alpine redis:7-alpine; do
+            if ! docker pull "$image"; then
+              docker pull "public.ecr.aws/docker/library/$image"
+              docker tag "public.ecr.aws/docker/library/$image" "$image"
+            fi
+          done
+      - run: docker compose up -d --build --wait --wait-timeout 150 api worker
+      - name: Check worker, candidate download, deletion and expiration
+        run: |
+          docker compose exec -T api python - < backend/tests/compose/check_minio.py
+      - if: failure()
+        run: docker compose ps -a
+      - if: always()
+        run: docker compose stop
