@@ -141,12 +141,15 @@ def test_model_boundary(monkeypatch):
     )
     plan, _, trace = planner.suggest(info, "trim name", True)
     assert trace["mode"] == "ai" and trace["tokens"] == 60
+    assert trace["invalid_responses"] == 1
     assert [s.type for s in plan.operations] == ["trim_whitespace"]
     assert plan.protected == [0]
     failed, warnings, trace = planner.suggest(
         info, "remove duplicates", True, current=plan
     )
     assert trace["mode"] == "fallback" and warnings and failed == plan
+    assert trace["invalid_responses"] == 2
+    assert "Alice" not in str(trace) and "test-only" not in str(trace)
 
 
 @pytest.mark.parametrize(
@@ -243,3 +246,27 @@ def test_sdk_structured_output(monkeypatch):
     plan, _, trace = planner.suggest(info, "Only trim name", True)
     assert trace["mode"] == "ai", trace
     assert plan.operations == [engine.Operation(type="trim_whitespace", column=1)]
+
+
+@pytest.mark.parametrize("error,invalid", [(ValueError, 1), (TimeoutError, 0)])
+def test_provider_failure_redaction(monkeypatch, caplog, error, invalid):
+    from types import SimpleNamespace
+    import openai
+
+    def parse(**kwargs):
+        raise error("Alice sk-test-secret")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret")
+    monkeypatch.setenv("FORMATA_MODEL", "sk-test-secret")
+    monkeypatch.setattr(
+        openai,
+        "OpenAI",
+        lambda **kw: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(parse=parse))
+        ),
+    )
+    _, _, trace = planner.suggest(engine.profile(*engine.parse(sample)), "Alice", True)
+    assert trace["mode"] == "fallback"
+    assert trace["invalid_responses"] == invalid
+    for value in ("Alice", "sk-test-secret"):
+        assert value not in str(trace) + caplog.text
