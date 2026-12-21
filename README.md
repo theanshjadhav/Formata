@@ -103,6 +103,23 @@ An identifier such as `00123` can be lost during automatic type conversion. Form
 
 The quality score combines completeness (25%), validity (25%), consistency (20%), exact row uniqueness (15%) and type conformity (15%). Source-column checks use the original semantic types. Flags do not increase the denominator. A score is a heuristic. Review the row counts and individual changes alongside it.
 
+### Workspace alerts
+
+Run this read-only check from a private scheduler against the workspace database. For example, check every five minutes and route nonzero exits to your alert manager. Deduplicate by alert name across overlapping windows.
+
+```sh
+docker compose exec -T api python -m app.workspace.monitor --minutes 15 --queue-limit 100 --budget-usd 1
+```
+
+The command prints one JSON report with aggregate metrics and alert names. Exit 0 means healthy, 1 means a threshold was reached and 2 means the check could not run. It makes no provider calls and sends no notifications itself.
+
+- `queued` counts all retained jobs awaiting work, including retries, regardless of age. It measures application backlog, not Redis messages. Check worker availability at the queue limit.
+- `failed` counts failed jobs created within the window. Check worker and storage health. Older jobs that fail late are outside this window.
+- `fallbacks` counts plans with fallback traces. `invalid_responses` counts rejected attempts, including those repaired on retry. Any failure, fallback or invalid response triggers an alert. Check provider availability and validation changes.
+- `cost_usd` sums usage estimates on retained plans created within the window. The threshold is an alert, not a spending cap. Deleted plans, missing usage and work without a saved plan are excluded. Confirm charges with the provider.
+
+The check reads aggregate fields only. Keep provider debug logging disabled and never forward job payloads or database credentials to an alert manager.
+
 ## Evaluation and tests
 
 ```sh
