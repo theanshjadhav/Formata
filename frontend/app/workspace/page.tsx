@@ -9,6 +9,8 @@ import {
   Plus,
   X,
 } from "lucide-react";
+import { readRecipe, type Plan, type Recipe, type Step } from "./recipe";
+import { RecipeMapping } from "./RecipeMapping";
 import "./studio.css";
 
 const api = "/api/v1/";
@@ -26,14 +28,6 @@ const choices: Record<string, string[]> = {
   map_categories: [],
 };
 const risky = ["remove_exact_duplicates", "impute_missing", "map_categories"];
-type Step = {
-  type: string;
-  column: number;
-  option: string;
-  value: string;
-  mapping: Record<string, string>;
-};
-type Plan = { operations: Step[]; protected: number[] };
 type Draft = {
   id: string;
   revision: number;
@@ -130,6 +124,7 @@ export default function Workspace() {
   const [info, setInfo] = useState<Info>();
   const [rows, setRows] = useState<string[][]>([]);
   const [draft, setDraft] = useState<Draft>();
+  const [pendingRecipe, setPendingRecipe] = useState<Recipe>();
   const [preview, setPreview] = useState<Preview>();
   const [confirmed, setConfirmed] = useState<number[]>([]);
   const [offset, setOffset] = useState(0);
@@ -159,6 +154,7 @@ export default function Workspace() {
     }
   }
   async function load(item: Dataset) {
+    setPendingRecipe(undefined);
     setFile(item);
     setPreview(undefined);
     setDraft(undefined);
@@ -199,15 +195,24 @@ export default function Workspace() {
         operations: steps.map((s, i) => (i === index ? { ...s, ...patch } : s)),
       });
   }
-  async function persist() {
+  async function persist(plan = draft?.plan) {
     if (!draft) throw Error("Load a dataset first");
     const saved = await request<Draft>(
       "plans/" + draft.id,
-      { revision: draft.revision, plan: draft.plan },
+      { revision: draft.revision, plan },
       "PATCH",
     );
     setDraft(saved);
     return saved;
+  }
+  async function applyRecipe(plan: Plan) {
+    if (!draft) return;
+    await persist({
+      ...plan,
+      protected: Array.from(new Set([...draft.plan.protected, ...plan.protected])),
+    });
+    setConfirmed([]);
+    setPendingRecipe(undefined);
   }
   async function changePage(next: number) {
     if (preview)
@@ -545,6 +550,16 @@ export default function Workspace() {
                   >
                     Return to editor
                   </button>
+                ) : pendingRecipe ? (
+                  <RecipeMapping
+                    recipe={pendingRecipe}
+                    names={names}
+                    onCancel={() => {
+                      setPendingRecipe(undefined);
+                      setError("");
+                    }}
+                    onConfirm={(plan) => perform("Checking recipe", () => applyRecipe(plan))}
+                  />
                 ) : (
                   <>
                     <textarea
@@ -742,22 +757,13 @@ export default function Workspace() {
                         accept=".json"
                         onChange={(e) => {
                           const recipe = e.target.files?.[0];
+                          e.target.value = "";
                           if (recipe)
                             perform("Checking recipe", async () => {
-                              const data = JSON.parse(await recipe.text());
-                              if (
-                                data.engine !== "1.0" ||
-                                JSON.stringify(data.columns) !==
-                                  JSON.stringify(names)
-                              )
-                                throw Error("Recipe schema does not match");
-                              setDraft(
-                                await request<Draft>(
-                                  "plans/" + draft.id,
-                                  { revision: draft.revision, plan: data.plan },
-                                  "PATCH",
-                                ),
-                              );
+                              const data = readRecipe(JSON.parse(await recipe.text()));
+                              if (JSON.stringify(data.columns) === JSON.stringify(names))
+                                await applyRecipe(data.plan);
+                              else setPendingRecipe(data);
                             });
                         }}
                       />

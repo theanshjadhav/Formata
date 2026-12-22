@@ -30,6 +30,7 @@ jobs:
       - run: python -m evals.runner
       - run: docker compose config -q
       - run: npm ci --prefix frontend
+      - run: node frontend/e2e/recipe-mapping.test.mjs
       - run: npm --prefix frontend run build -- --webpack
       - run: frontend/node_modules/.bin/playwright install --with-deps chromium
       - name: Test sample in Chromium

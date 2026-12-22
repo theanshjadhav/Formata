@@ -9,7 +9,7 @@ Start Docker Compose with `docker compose up --build` and visit [the workspace](
 1. Choose **Try sample**. Inspect leading zeros in the customer ID and the ambiguous date.
 2. Remove unwanted steps or edit the parameters. Optionally enable hosted AI and ask “Only trim the name column. Preserve duplicates and dates.”
 3. Select **Preview changes**. Compare the retained row count and each changed field. Confirm any duplicate removal, imputation or category mapping individually.
-4. Select **Approve preview** and download the CSV, audit report or cleaning recipe. A recipe import requires matching headers in the same order and a fresh preview. Reopen a dataset to access previously approved versions.
+4. Select **Approve preview** and download the CSV, audit report or cleaning recipe. For renamed or reordered headers, confirm the column matches before building a fresh preview. Reopen a dataset to access previously approved versions.
 
 The workspace accepts UTF-8 CSVs up to 25 MB, 100 columns and 100,000 records. Malformed rows, duplicate headers, unreadable encodings and empty files fail analysis. Input delimiter detection uses the header. Exports use UTF-8, commas and normalized CSV quoting. Original bytes remain available internally. The review table shows 50 records per page. Large plans are limited to 200 steps and 500,000 detailed changes.
 
@@ -78,6 +78,12 @@ flowchart LR
 A versioned SQLAlchemy record stores each dataset, job, plan, preview and feedback entry. A published preview is an execution. Source and candidate files are SHA-256 checked. Optimistic revisions and PostgreSQL row locks prevent stale edits. Jobs use atomic versioned claims, a five-minute Celery task limit and scheduled reconciliation with three retries. The worker shares private storage with the API.
 
 The guest session uses an HTTP-only cookie. Workspace access expires after 24 hours. The scheduler purges expired artifacts in worker mode. Local mode performs cleanup on startup. Set `SECURE_COOKIE=1` behind HTTPS. The per-session limits are 20 datasets and 60 recent jobs before hosted planning is restricted. Public hosting also requires an ingress upload limit and abuse controls.
+
+### Import a recipe
+
+Import a saved JSON recipe in the cleaning plan. Identical ordered headers load directly. Otherwise the browser suggests matches from header names only, without sending data to a model. Exact names take priority, followed by normalized names and unique word overlap. Ties and weak matches require a manual choice.
+
+Each recipe header needs a distinct destination. Extra dataset columns are allowed. Cancel to keep your draft, or confirm to replace its steps. The workspace preserves existing column protections and maps the saved protections to the new positions. Duplicate removal still compares whole rows. The API validates the result before saving. Always preview and approve the new result separately.
 
 ### HTTP contract
 
