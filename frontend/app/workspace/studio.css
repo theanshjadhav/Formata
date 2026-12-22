@@ -200,3 +200,22 @@
     font-size: 26px;
   }
 }
+
+.studio .recipe-map h3 {
+  margin: 16px 0 6px;
+  font-weight: 650;
+}
+.studio .recipe-map label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  overflow-wrap: anywhere;
+}
+.studio .recipe-map select[aria-invalid="true"] {
+  border-color: #c85229;
+}
+.studio .recipe-map button {
+  margin-top: 10px;
+}
+.studio .recipe-map button:disabled {
+  cursor: not-allowed;
+}
