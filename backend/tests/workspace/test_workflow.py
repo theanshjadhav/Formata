@@ -243,3 +243,54 @@ def test_sdk_structured_output(monkeypatch):
     plan, _, trace = planner.suggest(info, "Only trim name", True)
     assert trace["mode"] == "ai", trace
     assert plan.operations == [engine.Operation(type="trim_whitespace", column=1)]
+
+
+def test_recurring_import():
+    with TestClient(app, headers={"x-formata": "workspace"}) as client:
+
+        def ingest(raw):
+            key = client.post(
+                "/api/v1/datasets", files={"file": ("batch.csv", raw)}
+            ).json()["id"]
+            path = f"datasets/{key}"
+            assert task(client, path + "/analyze")["status"] == "completed"
+            return path
+
+        original = ingest(sample)
+        plan = task(client, original + "/plans", json={})["result"]
+        source = task(client, f"plans/{plan}/preview?revision=1")["result"]
+        batch = ingest(sample.replace(b"Alice", b"Carol"))
+        suffix = f"/replay/{source}"
+        url = "/api/v1/" + batch + suffix
+        assert client.post(url).status_code == 409
+        assert client.post(
+            f"/api/v1/previews/{source}/approve", json={"confirmed": [0]}
+        ).is_success
+        with TestClient(app, headers={"x-formata": "workspace"}) as other:
+            assert other.post(url).status_code == 404
+        for raw in [
+            sample.replace(b"id,name", b"name,id"),
+            sample.replace(b"23", b"99"),
+            sample.replace(b" Alice ", b""),
+        ]:
+            response = client.post("/api/v1/" + ingest(raw) + suffix)
+            assert response.status_code == 409
+            assert "review" in response.json()["detail"].lower()
+        fresh = task(client, batch + suffix)["result"]
+        download = f"/api/v1/executions/{fresh}/download"
+        assert client.get(download).status_code == 409
+        approve = f"/api/v1/previews/{fresh}/approve"
+        assert client.post(approve, json={"confirmed": []}).status_code == 409
+        assert client.post(approve, json={"confirmed": [0]}).is_success
+        assert b"001,Carol," in client.get(download).content
+
+
+def test_drift_rates_scale_with_batch_size():
+    from app.workspace.drift import review_reason
+
+    baseline = engine.profile(["email"], [[f"{i}@example.org"] for i in range(10)])
+    rows = [[f"{i}@example.org"] for i in range(20)]
+    rows[0] = ["invalid"]
+    assert review_reason(baseline, engine.profile(["email"], rows)) is None
+    rows[1] = ["invalid2"]
+    assert review_reason(baseline, engine.profile(["email"], rows))
