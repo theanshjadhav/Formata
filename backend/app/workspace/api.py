@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from . import engine
+from . import drift, engine
 from .store import Base, Record, checksum, db, expire, purge, put, read, record, uid
 from .tasks import broker, process
 
@@ -390,3 +390,30 @@ def convert(direction: str, file: UploadFile):
             media_type="text/csv",
         )
     raise HTTPException(404)
+
+
+@app.post("/api/v1/datasets/{key}/replay/{execution}", status_code=202)
+def replay(key: str, execution: str, ctx=Depends(scope)):
+    """Schedule a fresh preview for an analyzed import using an approved snapshot."""
+    incoming = profile(key, ctx)
+    source = published(execution, ctx)
+    if source.data["engine"] != engine.ENGINE:
+        raise HTTPException(409, "Engine changed. Review the recipe.")
+    reason = drift.review_reason(profile(source.dataset, ctx), incoming)
+    if reason:
+        raise HTTPException(409, f"{reason}. Review the import before proceeding.")
+    plan = engine.Plan.model_validate(source.data["plan"])
+    engine.validate(plan, incoming)
+    obj = record(
+        ctx.session,
+        "plan",
+        key,
+        ctx.owner,
+        {
+            "plan": plan.model_dump(),
+            "questions": [],
+            "trace": {"mode": "replay", "tokens": 0, "replayed_from": execution},
+        },
+    )
+    ctx.session.flush()
+    return ctx.enqueue(key, kind="preview", plan_id=obj.id, revision=obj.revision)
