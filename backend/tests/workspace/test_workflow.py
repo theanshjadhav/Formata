@@ -31,7 +31,8 @@ def test_workflow():
             base + "datasets", files={"file": ("records.csv", sample)}
         ).json()["id"]
         path = "datasets/" + key
-        assert TestClient(app).get(base + path).status_code == 404
+        other = TestClient(app, headers={"x-formata": "workspace"})
+        assert other.get(base + path).status_code == 404
         assert task(client, path + "/analyze")["status"] == "completed"
         plan = task(client, path + "/plans", json={})["result"]
         url = "plans/" + plan
@@ -53,11 +54,29 @@ def test_workflow():
         assert (
             client.post(preview + "/approve", json={"confirmed": []}).status_code == 409
         )
+        # In particular, JSON false must never confirm operation zero.
+        for invalid in (False, "0", 0.0):
+            response = client.post(preview + "/approve", json={"confirmed": [invalid]})
+            assert response.status_code == 422
+            assert client.get(execution + "/report").status_code == 409
+        assert (
+            other.post(preview + "/approve", json={"confirmed": [0]}).status_code
+            == 404
+        )
         for _ in range(2):
             assert (
                 client.post(preview + "/approve", json={"confirmed": [0]}).status_code
                 == 200
             )
+        for resource in (
+            base + path + "/history",
+            base + url,
+            preview + "/diff",
+            execution + "/download",
+            execution + "/report",
+        ):
+            assert other.get(resource).status_code == 404
+        other.close()
         data = client.get(execution + "/download").content
         from hashlib import sha256
 

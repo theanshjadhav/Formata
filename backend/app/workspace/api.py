@@ -15,7 +15,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -291,7 +291,7 @@ def diff(key: str, offset: int = Query(0, ge=0), ctx=Depends(scope)):
 
 
 class Approval(BaseModel):
-    confirmed: list[int]
+    confirmed: list[StrictInt]
 
 
 @app.post("/api/v1/previews/{key}/approve")
