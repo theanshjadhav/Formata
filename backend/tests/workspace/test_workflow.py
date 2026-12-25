@@ -243,3 +243,84 @@ def test_sdk_structured_output(monkeypatch):
     plan, _, trace = planner.suggest(info, "Only trim name", True)
     assert trace["mode"] == "ai", trace
     assert plan.operations == [engine.Operation(type="trim_whitespace", column=1)]
+
+
+def workbook(rows):
+    from io import BytesIO
+    from openpyxl import Workbook
+
+    stream = BytesIO()
+    book = Workbook()
+    for row in rows:
+        book.active.append(row)
+    book.save(stream)
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "xlsx"])
+def test_table_round_trip(fmt):
+    from hashlib import sha256
+
+    names = ["id", "name"]
+    rows = [["001", "Zoë, A"], ["002", " Bob "]]
+    raw = {
+        "csv": engine.encode(names, rows),
+        "xlsx": workbook([names, *rows]),
+        "json": '[{"id":"001","name":"Zoë, A"},{"name":" Bob ","id":"002"}]'.encode(),
+    }[fmt]
+    with TestClient(app, headers={"x-formata": "workspace"}) as client:
+        base = "/api/v1/"
+        response = client.post(base + "datasets", files={"file": ("data." + fmt, raw)})
+        assert response.status_code == 200
+        dataset = response.json()
+        assert dataset["sha"] == sha256(raw).hexdigest()
+        path = "datasets/" + dataset["id"]
+        assert client.get(base + path + "/rows").json()["rows"] == rows
+        assert task(client, path + "/analyze")["status"] == "completed"
+        plan = task(client, path + "/plans", json={})["result"]
+        key = task(client, "plans/" + plan + "/preview?revision=1")["result"]
+        preview = base + "previews/" + key
+        diff = client.get(preview + "/diff").json()
+        assert diff["changes"][0][1:] == [2, "name", " Bob ", "Bob"]
+        if fmt != "csv":
+            assert diff["report"]["source_row_offset"] == (1 if fmt == "xlsx" else -1)
+        assert (
+            client.post(preview + "/approve", json={"confirmed": []}).status_code == 200
+        )
+        output = client.get(base + "executions/" + key + "/download").content
+        assert engine.parse(output) == (names, [rows[0], ["002", "Bob"]])
+        assert client.get(base + path + "/rows").json()["rows"] == rows
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'[{"id":"private","id":2}]',
+        b'[{"id":"private"},{"other":1}]',
+        b'[{"id":["private"]}]',
+        b'[{"id":"private","value":null}]',
+        b'[{"id":"private","value":NaN}]',
+        b'[{"id":"private","value":true}]',
+    ],
+)
+def test_invalid_json_is_private(raw):
+    from app.workspace import formats
+
+    with pytest.raises(ValueError) as error:
+        formats.parse(raw, "json")
+    assert "private" not in str(error.value)
+
+
+def test_source_fidelity():
+    from app.workspace import formats
+
+    raw = b'[{"id":12345678901234567890,"amount":1.0200}]'
+    names, rows = formats.parse(raw, "json")
+    assert rows == [["12345678901234567890", "1.0200"]]
+    assert engine.parse(engine.encode(names, rows)) == (names, rows)
+    sheet = workbook([["id", "name"], ["001"], [], ["003", " Lee "]])
+    names, rows = formats.parse(sheet, "xlsx")
+    assert rows == [["001", ""], ["", ""], ["003", " Lee "]]
+    assert engine.parse(engine.encode(names, rows)) == (names, rows)
+    with pytest.raises(ValueError):
+        formats.parse(workbook([["id"], ["=1+1"]]), "xlsx")

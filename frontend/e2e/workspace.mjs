@@ -29,6 +29,14 @@ try {
   for await (const chunk of stream) csv += chunk;
   assert.match(csv, /00123,Alice,2025-01-14/);
   assert.equal(csv.trim().split("\n").length, 6);
+  const picker = page.locator('input[type="file"][accept*=".xlsx"]');
+  assert.match(await picker.getAttribute("accept"), /json/);
+  await picker.setInputFiles({
+    name: "records.json",
+    mimeType: "application/json",
+    buffer: Buffer.from('[{"id":"00991","name":" Ada "}]'),
+  });
+  await page.getByRole("cell", { name: "00991" }).waitFor();
   await page.goto(new URL("/benchmarks", page.url()).href);
   await page.getByText("Cleaning benchmarks").waitFor();
   console.log("Browser approval, download and benchmark checks passed.");
