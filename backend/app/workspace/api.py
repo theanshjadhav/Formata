@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from . import engine
+from . import engine, formats
 from .store import Base, Record, checksum, db, expire, purge, put, read, record, uid
 from .tasks import broker, process
 
@@ -131,20 +131,26 @@ def datasets(ctx=Depends(scope)):
 
 @app.post("/api/v1/datasets")
 def upload(file: UploadFile, ctx=Depends(scope)):
-    if not (file.filename or "").lower().endswith(".csv"):
-        raise ValueError("Choose a CSV file")
+    fmt = (file.filename or "").lower().rpartition(".")[2]
+    if "." not in (file.filename or "") or fmt not in {"csv", "xlsx", "json"}:
+        raise ValueError("Choose a CSV, XLSX or JSON file")
     if len(datasets(ctx)) >= 20:
         raise HTTPException(429, "Delete a dataset to free space")
     raw = file.file.read(25_000_001)
     if len(raw) > 25_000_000:
-        raise HTTPException(413, "CSV exceeds 25 MB")
+        raise HTTPException(413, "File exceeds 25 MB")
     key = uid()
     obj = record(
         ctx.session,
         "dataset",
         key,
         ctx.owner,
-        {"name": file.filename[:256], "source": put(key, raw), "sha": checksum(raw)},
+        {
+            "format": fmt,
+            "name": file.filename[:256],
+            "source": put(key, raw),
+            "sha": checksum(raw),
+        },
         key,
     )
     ctx.session.commit()
@@ -185,7 +191,7 @@ def remove(key: str, ctx=Depends(scope)):
 @app.get("/api/v1/datasets/{key}/rows")
 def rows(key: str, offset: int = Query(0, ge=0), ctx=Depends(scope)):
     obj = ctx.get(key, "dataset")
-    names, data = engine.parse(read(obj.data["source"]))
+    names, data = formats.parse(read(obj.data["source"]), obj.data.get("format", "csv"))
     return {"columns": names, "rows": data[offset : offset + 50]}
 
 

@@ -178,7 +178,7 @@ export default function Workspace() {
     setRows(table.rows);
   }
   function upload(input: File) {
-    perform("Analyzing CSV", async () => {
+    perform("Analyzing file", async () => {
       const form = new FormData();
       form.set("file", input);
       const item = await request<Dataset>("datasets", form);
@@ -232,7 +232,7 @@ export default function Workspace() {
         <div>
           <h1>Cleaning workspace</h1>
           <p>
-            CSV · Up to 25 MB · Private to this browser session for 24 hours
+            CSV, XLSX or JSON · Up to 25 MB · Private to this browser session for 24 hours
           </p>
         </div>
         <div className="actions">
@@ -240,11 +240,11 @@ export default function Workspace() {
             Try sample
           </button>
           <label className="primary">
-            <Upload size={16} /> Upload CSV
+            <Upload size={16} /> Upload file
             <input
               hidden
               type="file"
-              accept=".csv"
+              accept=".csv,.xlsx,.json"
               onChange={(e) => {
                 if (e.target.files?.[0]) upload(e.target.files[0]);
                 e.target.value = "";
@@ -266,10 +266,10 @@ export default function Workspace() {
             }}
           >
             <FileSpreadsheet size={42} />
-            <h2>Drop a CSV here</h2>
+            <h2>Drop a file here</h2>
             <p>
-              Inspect issues, review suggested fixes and approve the changes you
-              want to keep.
+              Use CSV, one Excel sheet with text cells, or a JSON array of
+              records with matching keys and string or number values.
             </p>
             <button
               className="primary"

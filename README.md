@@ -1,6 +1,6 @@
-# Formata · Reviewable CSV cleaning
+# Formata · Reviewable table cleaning
 
-Upload a CSV, inspect quality issues, choose transformations and review a row-level diff before downloading. The hosted planner can interpret instructions against the detected issues. The local rules engine runs without credentials.
+Upload a CSV, XLSX or JSON file, inspect quality issues, choose transformations and review a row-level diff before downloading. The hosted planner can interpret instructions against the detected issues. The local rules engine runs without credentials.
 
 ## Try it
 
@@ -11,7 +11,12 @@ Start Docker Compose with `docker compose up --build` and visit [the workspace](
 3. Select **Preview changes**. Compare the retained row count and each changed field. Confirm any duplicate removal, imputation or category mapping individually.
 4. Select **Approve preview** and download the CSV, audit report or cleaning recipe. A recipe import requires matching headers in the same order and a fresh preview. Reopen a dataset to access previously approved versions.
 
-The workspace accepts UTF-8 CSVs up to 25 MB, 100 columns and 100,000 records. Malformed rows, duplicate headers, unreadable encodings and empty files fail analysis. Input delimiter detection uses the header. Exports use UTF-8, commas and normalized CSV quoting. Original bytes remain available internally. The review table shows 50 records per page. Large plans are limited to 200 steps and 500,000 detailed changes.
+The workspace accepts UTF-8 CSV, JSON and XLSX files up to 25 MB, 100 columns and 100,000 records. Malformed rows, duplicate headers, unreadable encodings and empty files fail analysis. CSV delimiter detection uses the header. Exports use UTF-8, commas and normalized CSV quoting. Original bytes remain available internally. The review table shows 50 records per page. Large plans are limited to 200 steps and 500,000 detailed changes.
+
+- JSON accepts an array of objects with identical unique keys. The first object sets column order. Strings and numeric spellings are preserved as text. Nested values, nulls and booleans are rejected.
+- Excel accepts a single XLSX worksheet with headers in row 1, text cells and General-format integers up to 15 digits. Store identifiers as text. Blank cells become empty strings. Formulas, dates and other numeric formats are rejected. Both expanded workbook XML and decoded row data are capped at 25 MB.
+- The approved export remains CSV. Audit rows count original records from 1, including blank worksheet rows. Add `report.source_row_offset` to a positive audit row for the Excel row (+1) or JSON array index (−1). Row zero denotes a header change. Use the operation's column index in `report.source_columns` for the original header or key after renaming.
+
 
 ## Run without Docker
 
@@ -85,7 +90,7 @@ The guest session uses an HTTP-only cookie. Workspace access expires after 24 ho
 
 | API under /api/v1 | Behavior |
 | --- | --- |
-| POST /datasets | Store a multipart CSV in the file field |
+| POST /datasets | Store a multipart CSV, XLSX or JSON file in the file field |
 | POST /datasets/{id}/analyze | Queue profiling |
 | GET /datasets/{id}/profile, /issues, /rows, /history | Inspect data and versions |
 | POST /datasets/{id}/plans, POST /plans/{id}/refine | Queue generation with instruction and hosted opt-in |
