@@ -77,6 +77,16 @@ flowchart LR
 
 A versioned SQLAlchemy record stores each dataset, job, plan, preview and feedback entry. A published preview is an execution. Source and candidate files are SHA-256 checked. Optimistic revisions and PostgreSQL row locks prevent stale edits. Jobs use atomic versioned claims, a five-minute Celery task limit and scheduled reconciliation with three retries. The worker shares private storage with the API.
 
+### Optional account login (API only)
+
+Leave `FORMATA_ACCOUNTS` unset for guest access only. For a private installation, generate a separate random key per person with Python's `secrets.token_urlsafe(32)` and deliver it through a secret manager. Configure every API replica with the same JSON object mapping each key's SHA-256 hex digest (UTF-8, no newline) to a stable unique account ID. Never recycle account IDs. Use TLS, `SECURE_COOKIE=1`, ingress rate limits and disable request body logging.
+
+Send `POST /api/v1/login` with `X-Formata: workspace` and the exact key as the raw text body. Keep the returned HttpOnly cookie. Send `POST /api/v1/logout` with the same header to revoke that session. Sessions expire after 24 hours. To rotate keys, replace the digest while retaining the account ID and restart all replicas. This invalidates the old key's sessions while preserving ownership across logins. Dataset retention remains 24 hours from upload.
+
+Login replaces the guest cookie. Before signing in, export any guest work you want to keep. Re-upload it after login as a new dataset. Guest history stays separate and expires on schedule.
+
+### Guest sessions
+
 The guest session uses an HTTP-only cookie. Workspace access expires after 24 hours. The scheduler purges expired artifacts in worker mode. Local mode performs cleanup on startup. Set `SECURE_COOKIE=1` behind HTTPS. The per-session limits are 20 datasets and 60 recent jobs before hosted planning is restricted. Public hosting also requires an ingress upload limit and abuse controls.
 
 ### HTTP contract
@@ -139,4 +149,4 @@ Single local engine run with 20 columns, two changes per record and no model or 
 
 The original API remains at `app.main:app` with its own configuration and dependencies. Its [manual API](backend/API.md) and legacy frontend routes are separate from the new workspace. Legacy vector export uses offline scikit-learn feature hashing. The workspace container serves the versioned API and CSV/JSON conversion. The existing Azure workflow builds the legacy backend image.
 
-The current release uses anonymous sessions, string-based CSV processing and paginated review. Account login, semantic entity resolution, multi-file reconciliation, persistent model traces in Langfuse and public deployment remain future work.
+This branch supports guest sessions and optional account keys, string-based CSV processing and paginated review. Self-service signup, semantic entity resolution, multi-file reconciliation, persistent model traces in Langfuse and public deployment remain future work.

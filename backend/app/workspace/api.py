@@ -1,5 +1,4 @@
 import json
-import os
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -18,8 +17,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
+from starlette.concurrency import run_in_threadpool
 
-from . import engine
+from . import accounts, engine
 from .store import Base, Record, checksum, db, expire, purge, put, read, record, uid
 from .tasks import broker, process
 
@@ -32,24 +32,29 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Formata Workspace", lifespan=lifespan)
+app.include_router(accounts.router)
 
 
 @app.middleware("http")
 async def session_cookie(request: Request, call_next):
     if request.method != "GET" and request.headers.get("x-formata") != "workspace":
         return JSONResponse({"detail": "Missing workspace header"}, 403)
-    token = request.cookies.get("formata_session") or secrets.token_urlsafe(32)
-    request.state.owner = checksum(token.encode())
-    response = await call_next(request)
-    if not request.cookies.get("formata_session"):
-        response.set_cookie(
-            "formata_session",
-            token,
-            httponly=True,
-            samesite="strict",
-            secure=os.getenv("SECURE_COOKIE") == "1",
-            max_age=86400,
-        )
+    token = request.cookies.get(accounts.COOKIE)
+    if request.url.path.rstrip("/") in {"/api/v1/login", "/api/v1/logout", "/health"}:
+        response = await call_next(request)
+    elif token and token.startswith("acct."):
+        request.state.owner = await run_in_threadpool(accounts.resolve, token)
+        if not request.state.owner:
+            response = JSONResponse({"detail": "Sign in again"}, 401)
+            response.delete_cookie(accounts.COOKIE)
+        else:
+            response = await call_next(request)
+    else:
+        guest = token or secrets.token_urlsafe(32)
+        request.state.owner = checksum(guest.encode())
+        response = await call_next(request)
+        if not token:
+            accounts.set_cookie(response, guest)
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
