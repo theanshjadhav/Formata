@@ -243,3 +243,91 @@ def test_sdk_structured_output(monkeypatch):
     plan, _, trace = planner.suggest(info, "Only trim name", True)
     assert trace["mode"] == "ai", trace
     assert plan.operations == [engine.Operation(type="trim_whitespace", column=1)]
+
+
+def test_account_artifact_isolation(monkeypatch):
+    import hashlib
+    import json
+    import secrets
+
+    alice, bob = (secrets.token_urlsafe(32) for _ in range(2))
+    keys = {
+        hashlib.sha256(k.encode()).hexdigest(): name
+        for k, name in [(alice, "alice"), (bob, "bob")]
+    }
+    monkeypatch.setenv("FORMATA_ACCOUNTS", json.dumps(keys))
+    headers = {"x-formata": "workspace"}
+    base = "/api/v1/"
+    login = base + "login"
+    with TestClient(app, headers=headers) as a, TestClient(app, headers=headers) as b:
+
+        def upload():
+            return (
+                "datasets/"
+                + a.post(
+                    base + "datasets", files={"file": ("sample.csv", sample)}
+                ).json()["id"]
+            )
+
+        guest = upload()
+        assert a.post(login, content=b"wrong").status_code == 401
+        assert a.post(login, content=alice).status_code == 200
+        assert a.get(base + guest).status_code == 404
+        assert b.post(login, content=bob).status_code == 200
+        ds = upload()
+        job = task(a, ds + "/analyze")
+        plan = "plans/" + task(a, ds + "/plans", json={})["result"]
+        edit = {"revision": 1, "plan": a.get(base + plan).json()["plan"]}
+        key = task(a, plan + "/preview?revision=1")["result"]
+        preview = "previews/" + key
+        execution = "executions/" + key
+        approval = {"confirmed": [0]}
+        assert a.post(base + preview + "/approve", json=approval).status_code == 200
+        assert b.get(base + "datasets").json() == []
+        jobs = "jobs/" + job["id"]
+        for path in [
+            ds,
+            ds + "/rows",
+            ds + "/profile",
+            ds + "/issues",
+            ds + "/history",
+            jobs,
+            plan,
+            preview + "/diff",
+            execution + "/download",
+            execution + "/report",
+        ]:
+            assert a.get(base + path).status_code == 200, path
+            assert b.get(base + path).status_code == 404, path
+        for path, body in [
+            (ds + "/analyze", {}),
+            (ds + "/plans", {}),
+            (plan + "/refine", {}),
+            (plan + "/preview?revision=1", {}),
+            (preview + "/approve", approval),
+            (plan + "/recipe", {}),
+            (
+                "operations/" + plan.split("/")[1] + "/feedback?index=0&accepted=true",
+                {},
+            ),
+        ]:
+            assert b.post(base + path, json=body).status_code == 404, path
+        assert b.patch(base + plan, json=edit).status_code == 404
+        for path in [jobs, ds]:
+            assert b.delete(base + path).status_code == 404
+        old = a.cookies["formata_session"]
+        assert a.post(base + "logout").status_code == 200
+        a.cookies.clear()
+        a.cookies.set("formata_session", old)
+        assert a.get(base + ds).status_code == 401
+        a.cookies.clear()
+        replacement = secrets.token_urlsafe(32)
+        monkeypatch.setenv(
+            "FORMATA_ACCOUNTS",
+            json.dumps({hashlib.sha256(replacement.encode()).hexdigest(): "alice"}),
+        )
+        assert a.post(login, content=alice).status_code == 401
+        assert a.post(login, content=replacement).status_code == 200
+        assert a.get(base + execution + "/download").status_code == 200
+        monkeypatch.delenv("FORMATA_ACCOUNTS")
+        assert a.get(base + ds).status_code == 401
