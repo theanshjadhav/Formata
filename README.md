@@ -46,6 +46,30 @@ npm --prefix frontend run dev
 
 Local defaults use SQLite, local files and background tasks. Set `FORMATA_BACKEND` in the Next.js server environment if the API is on another host. The in-process mode is for local iteration. Use the worker stack for recovery from interrupted jobs.
 
+## Review organization names locally
+
+From the backend directory with workspace dependencies installed, run
+`python -m app.workspace.review_names input.csv Organization reviewed.csv`.
+Use an exact text column header and a new output path. Work in a private
+terminal because it displays the proposed names. No provider or API is used.
+
+Type `merge` for each replacement or press Enter to skip. Each approval maps
+all occurrences of one exact spelling to an earlier spelling. The tool keeps
+all rows, rejects protected identifiers and never chains replacements.
+An unchanged file is copied byte for byte. Changes produce UTF-8 CSV.
+Limits are 256 characters per name, 10,000 comparisons and 200 mappings.
+
+Names share a block when the first three characters of their first normalized
+concept agree. The score takes the larger of concept-set Jaccard similarity
+and a blend of 85% character similarity and 15% concept similarity. The
+small English synonym dictionary can conflate distinct businesses, and an
+early typo can prevent a comparison. Verify each suggestion independently.
+
+Run `python -m evals.entities` to reproduce the threshold search. The highest
+threshold maximizing F1 on 12 synthetic development pairs was 0.87. On 12
+separate test pairs, suggestions found 5 of 6 matches with one false positive.
+Exact matching found none. This small fixture does not estimate production accuracy.
+
 ## AI planner
 
 Set `OPENAI_API_KEY` in the worker environment or the root Compose `.env` using [.env.example](.env.example). Hosted inference also requires the user to enable it in the plan editor. An unavailable provider leaves the current plan available for manual review. The model defaults to `gpt-4.1-mini`. Adjust `FORMATA_MODEL`, `INPUT_PER_MILLION` and `OUTPUT_PER_MILLION` for the configured provider and pricing. Cost estimates use USD per million input and output tokens.
