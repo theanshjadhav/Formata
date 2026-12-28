@@ -140,3 +140,36 @@ Single local engine run with 20 columns, two changes per record and no model or 
 The original API remains at `app.main:app` with its own configuration and dependencies. Its [manual API](backend/API.md) and legacy frontend routes are separate from the new workspace. Legacy vector export uses offline scikit-learn feature hashing. The workspace container serves the versioned API and CSV/JSON conversion. The existing Azure workflow builds the legacy backend image.
 
 The current release uses anonymous sessions, string-based CSV processing and paginated review. Account login, semantic entity resolution, multi-file reconciliation, persistent model traces in Langfuse and public deployment remain future work.
+
+## Private staging rehearsal
+
+Use a dedicated private host with Docker Compose 2.24.4+ and fresh volumes.
+The overlay binds only 127.0.0.1:8443. Keep it behind private access.
+Set STAGING_DB_PASSWORD to a stable random hex secret from your secret store.
+Set STAGING_TLS_DIR to an absolute directory outside the checkout containing
+fullchain.pem and key.pem for your private hostname. Keep the key private.
+Do not print the resolved Compose configuration, which includes the password.
+
+```bash
+docker compose -p formata-stage -f compose.yaml -f compose.staging.yaml config --format json | python deploy/check_staging.py
+docker compose -p formata-stage -f compose.yaml -f compose.staging.yaml up -d --build --wait
+docker compose -p formata-stage -f compose.yaml -f compose.staging.yaml exec -T api alembic current --check-heads
+```
+
+The workspace API migrates Postgres before startup. The worker waits for API
+health and shares its storage and Redis queue. Nginx routes /health to the API
+and other requests through Next.js, which forwards /api/v1 to the internal API.
+Hosted planning is disabled. Use only synthetic data for this rehearsal.
+
+Through a private tunnel using the certificate hostname and a trusted CA,
+check /health and an empty /api/v1/datasets in a fresh browser. Confirm the
+session cookie is Secure, HttpOnly and SameSite=Strict. Run Try sample on
+/workspace, preview, confirm, approve and download. Verify a second private
+session sees no datasets. Record the host, commit and results. Stop with
+`docker compose -p formata-stage -f compose.yaml -f compose.staging.yaml stop`.
+Before upgrading an existing stage, back up database and artifacts together.
+To roll back, stop the stack and restore the previous revision with its matching
+snapshot on an isolated host.
+
+The private staging CI workflow runs this exercise on a disposable runner.
+Its certificate pin is only for that runner. It leaves Azure unchanged.
