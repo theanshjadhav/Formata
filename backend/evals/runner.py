@@ -7,6 +7,7 @@ import random
 import statistics
 import time
 from pathlib import Path
+from uuid import uuid4
 
 from app.workspace import engine, planner
 
@@ -118,6 +119,11 @@ def evaluate(case, system):
         "family": family,
         "instruction": instruction,
         "mode": trace["mode"],
+        **(
+            {"rejected_plans": trace.get("rejected_plans", 0)}
+            if system == "hybrid"
+            else {}
+        ),
         "tp": len(actual & expected),
         "fp": len(actual - expected),
         "fn": len(expected - actual),
@@ -168,6 +174,25 @@ def summary(results):
     }
 
 
+def record_outcome(log, repeat, index, item):
+    event = {
+        "repeat": repeat,
+        "case": index,
+        "domain": item["domain"],
+        "family": item["family"],
+        "rejected_plans": item["rejected_plans"],
+        "fallback": item["mode"] != "ai",
+        "cost_usd": item["cost"],
+        "ms": item["ms"],
+    }
+    with log.open("a") as f:
+        f.write(json.dumps(event) + "\n")
+    if event["fallback"]:
+        raise SystemExit(
+            f"Hosted inference unavailable or rejected. No hybrid score published. See {log}"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--system", choices=["rules", "hybrid"], default="rules")
@@ -177,15 +202,15 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("eval-results"))
     args = parser.parse_args()
     results = []
-    for _ in range(args.repeats):
-        for case in cases(args.split):
+    args.output.mkdir(parents=True, exist_ok=True)
+    log = args.output / f"hybrid-{args.split}-{uuid4().hex}.jsonl"
+    for repeat in range(1, args.repeats + 1):
+        for index, case in enumerate(cases(args.split), 1):
             if sum(r["cost"] for r in results) >= args.budget:
                 raise SystemExit("Reached evaluation spending threshold")
             item = evaluate(case, args.system)
-            if args.system == "hybrid" and item["mode"] != "ai":
-                raise SystemExit(
-                    "Hosted inference unavailable or rejected. No hybrid score published."
-                )
+            if args.system == "hybrid":
+                record_outcome(log, repeat, index, item)
             results.append(item)
     report = {
         "system": args.system,
@@ -195,7 +220,6 @@ def main():
             d: summary([r for r in results if r["domain"] == d]) for d in DOMAINS
         },
     }
-    args.output.mkdir(parents=True, exist_ok=True)
     base = args.output / (args.system + "-" + args.split)
     base.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n")
     with base.with_suffix(".csv").open("w") as f:

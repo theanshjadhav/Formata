@@ -190,6 +190,7 @@ def suggest(info, instruction="", hosted=False, current=None):
                     plan.protected = sorted(set(current.protected + plan.protected))
                     validate(plan, info)
             except ValueError:
+                trace["rejected_plans"] = trace.get("rejected_plans", 0) + 1
                 content += "\nPrevious plan failed validation. Check evidence, protected columns and duplicates."
                 continue
             trace.update(

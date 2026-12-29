@@ -120,7 +120,9 @@ Start both services before running the browser test. Set `CHROMIUM_PATH` to use 
 
 The [benchmark](backend/evals/runner.py) deterministically generates 100 synthetic tables and two requests per table across ten categories. There are 60 development, 20 validation and 20 test tables. They share generator logic and two instruction templates. These fixtures measure regression behavior on known cases. Wider natural-language generalization needs independently authored examples.
 
-For a paid model comparison run `python -m evals.runner --system hybrid --split test --repeats 3 --budget 1`. The runner checks estimated cumulative spend between cases and stops on model fallback. The last request can cross the threshold. Review the CSV cases, JSON aggregates and Markdown summaries under `eval-results/`.
+For a paid model comparison run `python -m evals.runner --system hybrid --split test --repeats 3 --budget 1`. The runner checks estimated cumulative spend between cases and stops on model fallback. The last request can cross the threshold. Each hybrid run writes a separate `hybrid-<split>-<run>.jsonl` file under `eval-results/`. Rows identify the repeat and case (both start at 1), domain, family, estimated cost and elapsed milliseconds. `rejected_plans` counts plans that failed validation, including retries that later succeeded. `fallback` means the case ended without an accepted AI plan. A case can have both. The log survives early termination. A stopped run produces no new score, so older summaries may still exist.
+
+Review the CSV cases, JSON aggregates and Markdown summaries under `eval-results/`.
 
 ### Measured rules baseline
 
