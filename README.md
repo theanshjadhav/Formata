@@ -120,6 +120,10 @@ Start both services before running the browser test. Set `CHROMIUM_PATH` to use 
 
 The [benchmark](backend/evals/runner.py) deterministically generates 100 synthetic tables and two requests per table across ten categories. There are 60 development, 20 validation and 20 test tables. They share generator logic and two instruction templates. These fixtures measure regression behavior on known cases. Wider natural-language generalization needs independently authored examples.
 
+For a local synthetic benchmark, use a trusted Ollama server at `127.0.0.1:11434` with cloud features disabled (`OLLAMA_NO_CLOUD=1` on the server), outbound access blocked and a structured-output model already installed. Loopback alone cannot guarantee that the server runs offline. Set `FORMATA_LOCAL_MODEL` to its local tag, then run `python -m evals.runner --system local --split test --repeats 3 --output eval-results/local-run`. Use a fresh directory each time. The client ignores proxies and redirects, sends filtered profiles and instructions, and stops on unavailable or invalid inference without switching providers. This option only affects the evaluation CLI. Zero API cost excludes local compute.
+
+For comparison, record the model digest, hardware and cold or warm start conditions. Compare precision, recall, instruction agreement, protected identifiers, lost rows and p95 case latency on identical splits and repeat counts. Measure peak client memory for both runs and separately sample Ollama worker RSS and GPU memory during local inference. Hosted server memory is unavailable to the client.
+
 For a paid model comparison run `python -m evals.runner --system hybrid --split test --repeats 3 --budget 1`. The runner checks estimated cumulative spend between cases and stops on model fallback. The last request can cross the threshold. Review the CSV cases, JSON aggregates and Markdown summaries under `eval-results/`.
 
 ### Measured rules baseline

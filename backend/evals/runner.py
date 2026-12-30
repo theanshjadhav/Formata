@@ -8,7 +8,9 @@ import statistics
 import time
 from pathlib import Path
 
+import httpx
 from app.workspace import engine, planner
+from evals import local
 
 DOMAINS = [
     "customers",
@@ -89,9 +91,17 @@ def evaluate(case, system):
     domain, family, names, dirty, instruction, expected = case
     start = time.perf_counter()
     info = engine.profile(names, dirty)
-    plan, _questions, trace = planner.suggest(
-        info, instruction if system == "hybrid" else "", hosted=system == "hybrid"
-    )
+    if system == "local":
+        try:
+            plan, _questions, trace = local.suggest(info, instruction)
+        except (httpx.HTTPError, ValueError):
+            raise SystemExit(
+                "Local inference unavailable or invalid. No local score published."
+            ) from None
+    else:
+        plan, _questions, trace = planner.suggest(
+            info, instruction if system == "hybrid" else "", hosted=system == "hybrid"
+        )
     actual = {(op.type, op.column) for op in plan.operations}
     output, _, _ = engine.execute(names, dirty, info, plan)
     _headers, rows = engine.parse(output)
@@ -164,13 +174,15 @@ def summary(results):
             [r["ms"] for r in results], n=100, method="inclusive"
         )[94],
         "cost_usd": total("cost"),
-        "ai_calls": sum(r["mode"] == "ai" for r in results),
+        "ai_calls": sum(r["mode"] in ("ai", "local") for r in results),
     }
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--system", choices=["rules", "hybrid"], default="rules")
+    parser.add_argument(
+        "--system", choices=["rules", "hybrid", "local"], default="rules"
+    )
     parser.add_argument("--split", choices=list(SPLITS), default="test")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--budget", type=float, default=1)
