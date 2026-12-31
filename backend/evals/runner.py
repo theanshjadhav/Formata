@@ -5,6 +5,7 @@ import csv
 import json
 import random
 import statistics
+import sys
 import time
 from pathlib import Path
 
@@ -178,6 +179,16 @@ def summary(results):
     }
 
 
+def client_peak_rss_mib() -> float | None:
+    """Process high-water mark through scoring, excluding external model workers."""
+    if sys.platform not in ("linux", "darwin"):
+        return None
+    import resource
+
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return round(peak / (1024 if sys.platform == "linux" else 1024**2), 3)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -202,7 +213,7 @@ def main():
     report = {
         "system": args.system,
         "split": args.split,
-        "summary": summary(results),
+        "summary": {**summary(results), "client_peak_rss_mib": client_peak_rss_mib()},
         "domains": {
             d: summary([r for r in results if r["domain"] == d]) for d in DOMAINS
         },
