@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { readRecipe, type Plan, type Recipe, type Step } from "./recipe";
 import { RecipeMapping } from "./RecipeMapping";
+import Account from "./Account";
 import "./studio.css";
 
 const api = "/api/v1/";
@@ -171,6 +172,7 @@ export default function Workspace() {
   const names = info?.columns.map((c) => c.name) || [];
   const report = preview?.report;
   useEffect(() => {
+    if (new URLSearchParams(location.search).has("code")) return;
     request<Dataset[]>("datasets")
       .then(setFiles)
       .catch((e) => setError(e.message));
@@ -300,6 +302,7 @@ export default function Workspace() {
   );
   return (
     <main className="studio" inert={!!busy}>
+      <Account />
       <div className={info ? "bar" : "welcome"}>
         <div>
           <h1>
@@ -332,7 +335,7 @@ export default function Workspace() {
             <p>UTF-8 CSV, one text worksheet (XLSX) or uniform JSON records · Up to 25 MB</p>
             {controls}
             <small>
-              <ShieldCheck size={15} /> Private to this browser session for 24
+              <ShieldCheck size={15} /> Private to your session or account for 24
               hours
             </small>
           </section>

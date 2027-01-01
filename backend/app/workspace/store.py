@@ -4,7 +4,7 @@ import time
 import uuid
 from pathlib import Path
 
-from sqlalchemy import JSON, Column, Float, Integer, String, create_engine
+from sqlalchemy import event, JSON, Column, Float, Integer, String, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session
 
 
@@ -29,6 +29,19 @@ class Record(Base):
 db = create_engine(
     os.getenv("DATABASE_URL", "sqlite:///formata.db"), pool_pre_ping=True
 )
+if os.getenv("FORMATA_PRIVATE_SCHEMA") == "1":
+
+    @event.listens_for(db, "connect")
+    def private_schema(connection, _):
+        # Only a pre-provisioned private schema. Never fall back to public.
+        with connection.cursor() as cursor:
+            cursor.execute("SET SESSION search_path TO formata")
+            cursor.execute("SELECT current_schema()")
+            if cursor.fetchone()[0] != "formata":
+                raise RuntimeError("Provision the private formata schema first")
+        connection.commit()
+
+
 bucket = os.getenv("S3_BUCKET")
 root = Path(os.getenv("FORMATA_STORAGE", "storage/workspace"))
 
@@ -44,6 +57,26 @@ def checksum(data):
 def client():
     import boto3
 
+    if endpoint := os.getenv("SUPABASE_S3_ENDPOINT"):
+        from botocore.config import Config
+
+        if not endpoint.startswith("https://") or not endpoint.endswith(
+            "/storage/v1/s3"
+        ):
+            raise ValueError("Invalid Supabase storage endpoint")
+        return boto3.client(
+            "s3",
+            endpoint_url=endpoint,
+            region_name=os.environ["SUPABASE_REGION"],
+            aws_access_key_id=os.environ["SUPABASE_S3_ACCESS_KEY"],
+            aws_secret_access_key=os.environ["SUPABASE_S3_SECRET"],
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+            ),
+        )
     return boto3.client("s3", endpoint_url=os.getenv("S3_ENDPOINT"))
 
 

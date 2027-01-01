@@ -402,3 +402,20 @@
 .studio .recipe-map button:disabled {
   cursor: not-allowed;
 }
+
+.studio .account {
+  margin: 0 auto 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+.studio .account summary {
+  color: var(--primary);
+  cursor: pointer;
+  font-weight: 600;
+}
+.studio .account :is(fieldset, label, input) {
+  min-width: 0;
+  max-width: 100%;
+}

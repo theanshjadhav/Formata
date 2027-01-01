@@ -1,4 +1,5 @@
 import json
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictInt
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.concurrency import run_in_threadpool
@@ -41,7 +43,12 @@ async def session_cookie(request: Request, call_next):
     if request.method != "GET" and request.headers.get("x-formata") != "workspace":
         return JSONResponse({"detail": "Missing workspace header"}, 403)
     token = request.cookies.get(accounts.COOKIE)
-    if request.url.path.rstrip("/") in {"/api/v1/login", "/api/v1/logout", "/health"}:
+    if request.url.path.rstrip("/") in {
+        "/api/v1/login",
+        "/api/v1/login/supabase",
+        "/api/v1/logout",
+        "/health",
+    }:
         response = await call_next(request)
     elif token and token.startswith("acct."):
         request.state.owner = await run_in_threadpool(accounts.resolve, token)
@@ -54,7 +61,7 @@ async def session_cookie(request: Request, call_next):
         guest = token or secrets.token_urlsafe(32)
         request.state.owner = checksum(guest.encode())
         response = await call_next(request)
-        if not token:
+        if not token and request.url.path.rstrip("/") != "/api/v1/session":
             accounts.set_cookie(response, guest)
     response.headers["Cache-Control"] = "private, no-store"
     return response
@@ -145,6 +152,23 @@ def upload(file: UploadFile, ctx=Depends(scope)):
     raw = file.file.read(25_000_001)
     if len(raw) > 25_000_000:
         raise HTTPException(413, "File exceeds 25 MB")
+    if limit := os.getenv("FORMATA_SOURCE_QUOTA_BYTES"):
+        if db.dialect.name == "postgresql":
+            ctx.session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:owner))"),
+                {"owner": ctx.owner},
+            )
+        used = (
+            ctx.session.query(func.sum(Record.data["bytes"].as_integer()))
+            .filter_by(kind="dataset", owner=ctx.owner)
+            .filter(Record.created > time.time() - 86400)
+            .scalar()
+            or 0
+        )
+        if used + len(raw) > int(limit):
+            raise HTTPException(
+                429, "Source storage limit reached. Delete a dataset to free space."
+            )
     key = uid()
     obj = record(
         ctx.session,
@@ -153,6 +177,7 @@ def upload(file: UploadFile, ctx=Depends(scope)):
         ctx.owner,
         {
             "format": fmt,
+            "bytes": len(raw),
             "name": file.filename[:256],
             "source": put(key, raw),
             "sha": checksum(raw),

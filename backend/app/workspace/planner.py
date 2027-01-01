@@ -116,7 +116,14 @@ def compile_answer(answer, info):
 
 
 def suggest(info, instruction="", hosted=False, current=None):
-    model = os.getenv("FORMATA_MODEL", "gpt-4.1-mini")
+    provider = os.getenv("FORMATA_AI_PROVIDER", "openai").lower()
+    groq = provider == "groq"
+    key = os.getenv("GROQ_API_KEY" if groq else "OPENAI_API_KEY")
+    model = (
+        os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        if groq
+        else os.getenv("FORMATA_MODEL", "gpt-4.1-mini")
+    )
     trace = {
         "mode": "rules",
         "prompt": PROMPT_VERSION,
@@ -142,7 +149,7 @@ def suggest(info, instruction="", hosted=False, current=None):
     allowed = (
         local_plan(info, instruction, current, rules(info)) if instruction else None
     )
-    if not hosted or not os.getenv("OPENAI_API_KEY"):
+    if not hosted or not key or provider not in {"openai", "groq"}:
         if allowed is not None:
             trace["mode"] = "scoped"
             return allowed, questions, trace
@@ -155,11 +162,19 @@ def suggest(info, instruction="", hosted=False, current=None):
 
     start = time.monotonic()
     safe_model = (
-        re.fullmatch(r"(?:gpt-|o[0-9])[A-Za-z0-9._-]{1,96}", model)
-        and os.environ["OPENAI_API_KEY"] not in model
+        re.fullmatch(
+            r"[a-zA-Z0-9._/-]{1,96}"
+            if groq
+            else r"(?:gpt-|o[0-9])[A-Za-z0-9._-]{1,96}",
+            model,
+        )
+        and key not in model
+        and "gsk_" not in model
         and "sk-" not in model
     )
-    trace.update(mode="fallback", model=model if safe_model else "[redacted]")
+    trace.update(
+        mode="fallback", provider=provider, model=model if safe_model else "[redacted]"
+    )
     payload = context(info, instruction)
     if current:
         payload["current"] = [
@@ -170,36 +185,58 @@ def suggest(info, instruction="", hosted=False, current=None):
     if len(content) > 24000:
         return fallback, ["Profile too large for AI. Review rules manually."], trace
     try:
-        client = OpenAI(timeout=15, max_retries=0)
+        options = {}
+        if groq:
+            options = {"api_key": key, "base_url": "https://api.groq.com/openai/v1"}
+        client = OpenAI(timeout=15, max_retries=0, **options)
+        prompt = PROMPT
+        if groq:
+            prompt += "\nReturn only a JSON object matching this schema: " + json.dumps(
+                Answer.model_json_schema()
+            )
         for attempt in range(2):
             trace["attempts"] += 1
             try:
-                result = client.chat.completions.parse(
+                complete = (
+                    client.chat.completions.create
+                    if groq
+                    else client.chat.completions.parse
+                )
+                result = complete(
                     model=model,
                     messages=[
-                        {"role": "system", "content": PROMPT},
+                        {"role": "system", "content": prompt},
                         {"role": "user", "content": content},
                     ],
-                    response_format=Answer,
+                    response_format={"type": "json_object"} if groq else Answer,
                     max_completion_tokens=2000,
                 )
+                answer = None
+                if result.choices:
+                    choice = result.choices[0]
+                    if not groq:
+                        answer = choice.message.parsed
+                    elif choice.finish_reason == "stop":
+                        answer = Answer.model_validate_json(
+                            choice.message.content or "", strict=True
+                        )
             except ValueError:
                 trace["invalid_responses"] += 1
                 trace["error"] = "invalid_response"
                 break
             if result.usage:
                 trace["tokens"] += result.usage.total_tokens
-                trace["cost_usd"] = (
-                    trace.get("cost_usd", 0)
-                    + (
-                        result.usage.prompt_tokens
-                        * float(os.getenv("INPUT_PER_MILLION", "0.4"))
-                        + result.usage.completion_tokens
-                        * float(os.getenv("OUTPUT_PER_MILLION", "1.6"))
+                if not groq:
+                    trace["cost_usd"] = (
+                        trace.get("cost_usd", 0)
+                        + (
+                            result.usage.prompt_tokens
+                            * float(os.getenv("INPUT_PER_MILLION", "0.4"))
+                            + result.usage.completion_tokens
+                            * float(os.getenv("OUTPUT_PER_MILLION", "1.6"))
+                        )
+                        / 1e6
                     )
-                    / 1e6
-                )
-            answer = result.choices[0].message.parsed if result.choices else None
             if not answer:
                 trace["invalid_responses"] += 1
                 break
@@ -217,6 +254,15 @@ def suggest(info, instruction="", hosted=False, current=None):
                 if current:
                     plan.protected = sorted(set(current.protected + plan.protected))
                     validate(plan, info)
+                answer = None
+                if result.choices:
+                    choice = result.choices[0]
+                    if not groq:
+                        answer = choice.message.parsed
+                    elif choice.finish_reason == "stop":
+                        answer = Answer.model_validate_json(
+                            choice.message.content or "", strict=True
+                        )
             except ValueError:
                 trace["invalid_responses"] += 1
                 trace["rejected_plans"] = trace.get("rejected_plans", 0) + 1
