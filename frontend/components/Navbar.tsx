@@ -1,102 +1,106 @@
-"use client"
+"use client";
+import Flow from "./landing/Flow";
 
-import { Button } from "@/components/ui/button"
+import { Button } from "@/components/ui/button";
+import Brand from "./Brand";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import { motion } from "framer-motion"
-import { Menu, Moon, Sun } from "lucide-react"
-import Link from "next/link"
-import { usePathname } from "next/navigation"
-import { useEffect, useState } from "react"
+  Menu,
+  Moon,
+  Sun,
+  X,
+  PanelsTopLeft,
+  ChartNoAxesColumn,
+  ArrowLeftRight,
+  FileInput,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 
-type Theme = "light" | "dark"
+const destinations = [
+  ["/workspace", "Workspace", PanelsTopLeft],
+  ["/benchmarks", "Benchmarks", ChartNoAxesColumn],
+  ["/convert", "Convert", ArrowLeftRight],
+  ["/ingest", "Import", FileInput],
+] as const;
+
+type Theme = "light" | "dark";
 
 function getInitialTheme(): Theme {
-  if (typeof window === "undefined") return "light"
+  if (typeof window === "undefined") return "light";
 
-  const stored = localStorage.getItem("theme")
-  if (stored === "light" || stored === "dark") return stored
+  const stored = localStorage.getItem("theme");
+  if (stored === "light" || stored === "dark") return stored;
 
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+  return window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
 }
 
 export function Navbar() {
-  const pathname = usePathname()
-  const [theme, setTheme] = useState<Theme>(getInitialTheme)
+  const [open, setOpen] = useState(false);
+  const pathname = usePathname();
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
 
   useEffect(() => {
-    localStorage.setItem("theme", theme)
-    document.documentElement.classList.toggle("dark", theme === "dark")
-  }, [theme])
+    localStorage.setItem("theme", theme);
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
 
-  if (pathname === "/") return null
+  if (pathname === "/") return null;
 
   const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark"
-    setTheme(next)
-  }
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+  };
 
   return (
-    <motion.header
-      initial={{ y: -20, opacity: 0 }}
-      animate={{ y: 0, opacity: 1 }}
-      transition={{ duration: 0.5, ease: "easeOut" }}
-      className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 bg-background/80 backdrop-blur-md border-b border-white/5"
-    >
-      <div className="flex items-center gap-4 sm:gap-8">
-        <Link href="/" className="text-xl font-bold tracking-tighter flex items-center gap-2">
-          <div className="w-6 h-6 bg-primary rounded-sm italic rotate-45" />
-          FORMATA
-        </Link>
-        
+    <>
+      <div className="app-flow">
+        <Flow />
       </div>
-      <div className="flex items-center gap-2 sm:gap-4">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="rounded-full"
-          aria-label="Toggle theme"
-          onClick={toggleTheme}
-        >
-          {theme === "dark" ? <Sun /> : <Moon />}
-        </Button>
-        <div className="hidden sm:flex items-center gap-3">
-          <Link href="/benchmarks" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-            Benchmarks
-          </Link>
-          <Button size="sm" className="rounded-lg px-4" asChild>
-            <Link href="/workspace">Workspace</Link>
+      <header
+        className="app-header"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") setOpen(false);
+        }}
+      >
+        <div>
+          <Brand />
+          <nav id="tools" aria-label="Tools" data-open={open}>
+            {destinations.map(([href, name, Icon]) => (
+              <Link
+                key={href}
+                href={href}
+                onClick={() => setOpen(false)}
+                aria-current={pathname === href ? "page" : undefined}
+              >
+                <Icon size={17} />
+                {name}
+              </Link>
+            ))}
+          </nav>
+          <Button
+            variant="outline"
+            size="icon-lg"
+            aria-label="Toggle theme"
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? <Sun /> : <Moon />}
           </Button>
-          <Button size="sm" className="rounded-lg px-4" asChild>
-            <Link href="/convert">Convert</Link>
+          <Button
+            variant="outline"
+            className="md:hidden"
+            size="icon-lg"
+            aria-label={open ? "Close menu" : "Open menu"}
+            aria-expanded={open}
+            aria-controls="tools"
+            onClick={() => setOpen(!open)}
+          >
+            {open ? <X /> : <Menu />}
           </Button>
         </div>
-
-        <div className="sm:hidden">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" className="rounded-full" aria-label="Open menu">
-                <Menu />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-44">
-              <DropdownMenuItem asChild>
-                <Link href="/workspace">Workspace</Link>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <Link href="/convert">Convert</Link>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-    </motion.header>
-  )
+      </header>
+    </>
+  );
 }

@@ -1,23 +1,20 @@
-'use client';
-
-import { FileConverter } from '@/components/FileConverter';
-import { Card, CardContent } from '@/components/ui/card';
+import { FileConverter } from "@/components/FileConverter";
+import { ArrowLeftRight } from "lucide-react";
 
 export default function ConvertPage() {
   return (
-    <div className="container mx-auto mt-20 sm:mt-24 px-4 sm:px-6 max-w-4xl flex flex-col items-center">
-      <Card className="w-full max-w-2xl">
-        <CardContent className="pt-6 space-y-6 flex flex-col items-center">
-          <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold italic uppercase text-center">
-            FILE CONVERSION
-          </h1>
-          <p className="text-muted-foreground text-center">
-            Convert between CSV and JSON formats
-          </p>
-          <FileConverter />
-        </CardContent>
-      </Card>
-    </div>
+    <main className="tool-page">
+      <h1>
+        File <em>converter</em>
+      </h1>
+      <p>Convert between CSV and JSON formats.</p>
+      <section className="surface">
+        <h2 className="flex gap-2 items-center mb-6 font-semibold">
+          <ArrowLeftRight className="text-primary" size={18} />
+          Conversion settings
+        </h2>
+        <FileConverter />
+      </section>
+    </main>
   );
 }
-

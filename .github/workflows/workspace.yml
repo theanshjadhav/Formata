@@ -39,6 +39,7 @@ jobs:
           curl --retry 20 --retry-delay 1 --retry-connrefused -f http://localhost:8000/health
           curl --retry 20 --retry-delay 1 --retry-connrefused -f http://localhost:3000/workspace
           node frontend/e2e/workspace.mjs
+          node frontend/e2e/design.mjs
       - if: github.event_name == 'workflow_dispatch' && inputs.hosted
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
