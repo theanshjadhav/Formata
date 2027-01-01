@@ -1,8 +1,8 @@
 import json
-import os
 import secrets
 import time
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import (
     BackgroundTasks,
@@ -18,8 +18,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StrictInt
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
+from starlette.concurrency import run_in_threadpool
 
-from . import engine
+from . import accounts, drift, engine, formats
 from .store import Base, Record, checksum, db, expire, purge, put, read, record, uid
 from .tasks import broker, process
 
@@ -32,24 +33,29 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Formata Workspace", lifespan=lifespan)
+app.include_router(accounts.router)
 
 
 @app.middleware("http")
 async def session_cookie(request: Request, call_next):
     if request.method != "GET" and request.headers.get("x-formata") != "workspace":
         return JSONResponse({"detail": "Missing workspace header"}, 403)
-    token = request.cookies.get("formata_session") or secrets.token_urlsafe(32)
-    request.state.owner = checksum(token.encode())
-    response = await call_next(request)
-    if not request.cookies.get("formata_session"):
-        response.set_cookie(
-            "formata_session",
-            token,
-            httponly=True,
-            samesite="strict",
-            secure=os.getenv("SECURE_COOKIE") == "1",
-            max_age=86400,
-        )
+    token = request.cookies.get(accounts.COOKIE)
+    if request.url.path.rstrip("/") in {"/api/v1/login", "/api/v1/logout", "/health"}:
+        response = await call_next(request)
+    elif token and token.startswith("acct."):
+        request.state.owner = await run_in_threadpool(accounts.resolve, token)
+        if not request.state.owner:
+            response = JSONResponse({"detail": "Sign in again"}, 401)
+            response.delete_cookie(accounts.COOKIE)
+        else:
+            response = await call_next(request)
+    else:
+        guest = token or secrets.token_urlsafe(32)
+        request.state.owner = checksum(guest.encode())
+        response = await call_next(request)
+        if not token:
+            accounts.set_cookie(response, guest)
     response.headers["Cache-Control"] = "private, no-store"
     return response
 
@@ -131,20 +137,26 @@ def datasets(ctx=Depends(scope)):
 
 @app.post("/api/v1/datasets")
 def upload(file: UploadFile, ctx=Depends(scope)):
-    if not (file.filename or "").lower().endswith(".csv"):
-        raise ValueError("Choose a CSV file")
+    fmt = (file.filename or "").lower().rpartition(".")[2]
+    if "." not in (file.filename or "") or fmt not in {"csv", "xlsx", "json"}:
+        raise ValueError("Choose a CSV, XLSX or JSON file")
     if len(datasets(ctx)) >= 20:
         raise HTTPException(429, "Delete a dataset to free space")
     raw = file.file.read(25_000_001)
     if len(raw) > 25_000_000:
-        raise HTTPException(413, "CSV exceeds 25 MB")
+        raise HTTPException(413, "File exceeds 25 MB")
     key = uid()
     obj = record(
         ctx.session,
         "dataset",
         key,
         ctx.owner,
-        {"name": file.filename[:256], "source": put(key, raw), "sha": checksum(raw)},
+        {
+            "format": fmt,
+            "name": file.filename[:256],
+            "source": put(key, raw),
+            "sha": checksum(raw),
+        },
         key,
     )
     ctx.session.commit()
@@ -185,7 +197,7 @@ def remove(key: str, ctx=Depends(scope)):
 @app.get("/api/v1/datasets/{key}/rows")
 def rows(key: str, offset: int = Query(0, ge=0), ctx=Depends(scope)):
     obj = ctx.get(key, "dataset")
-    names, data = engine.parse(read(obj.data["source"]))
+    names, data = formats.parse(read(obj.data["source"]), obj.data.get("format", "csv"))
     return {"columns": names, "rows": data[offset : offset + 50]}
 
 
@@ -252,12 +264,30 @@ def cancel(key: str, ctx=Depends(scope)):
     return public(obj)
 
 
+def reviewed_plan(obj, ctx):
+    counts = {"accept": 0, "reject": 0, "edit": 0}
+    rows = ctx.session.query(Record.data).filter_by(
+        kind="feedback", owner=ctx.owner, dataset=obj.dataset
+    )
+    for (data,) in rows:
+        # Older clients send a boolean via the operations endpoint.
+        outcome = data.get("outcome") or ("accept" if data["accepted"] else "reject")
+        counts[outcome] += 1
+    return {**public(obj), "feedback": counts}
+
+
 @app.get("/api/v1/plans/{key}")
 def get_plan(key: str, ctx=Depends(scope)):
-    return public(ctx.get(key, "plan"))
+    return reviewed_plan(ctx.get(key, "plan"), ctx)
+
+
+class Decision(BaseModel, extra="forbid"):
+    index: int = Field(ge=0, strict=True)
+    outcome: Literal["accept", "reject", "edit"]
 
 
 class Edit(BaseModel):
+    decisions: list[Decision] = Field(default_factory=list, max_length=200)
     revision: int
     plan: engine.Plan
 
@@ -268,9 +298,22 @@ def edit(key: str, body: Edit, ctx=Depends(scope)):
     if obj.revision != body.revision:
         raise HTTPException(409, "Stale plan")
     engine.validate(body.plan, profile(obj.dataset, ctx))
+    indices = {item.index for item in body.decisions}
+    if len(indices) != len(body.decisions) or any(
+        i >= len(obj.data["plan"]["operations"]) for i in indices
+    ):
+        raise ValueError("Duplicate or unknown recommendation")
+    for item in body.decisions:
+        record(
+            ctx.session,
+            "feedback",
+            obj.dataset,
+            ctx.owner,
+            {"plan": key, "revision": body.revision, **item.model_dump()},
+        )
     obj.data = {**obj.data, "plan": body.plan.model_dump(), "edit_id": uid()}
     ctx.session.commit()
-    return public(obj)
+    return reviewed_plan(obj, ctx)
 
 
 @app.post("/api/v1/plans/{key}/preview", status_code=202)
@@ -310,7 +353,14 @@ def approve(key: str, body: Approval, ctx=Depends(scope)):
         raise HTTPException(409, "Candidate checksum failed")
     plan.data = {**plan.data, "approved_preview": key}
     obj.data = {**data, "published": True}
-    ctx.session.commit()
+    try:
+        ctx.session.commit()
+    except StaleDataError:
+        # SQLite ignores FOR UPDATE. A concurrent approval of this same
+        # preview is an idempotent replay, but a plan edit is still a conflict.
+        ctx.session.rollback()
+        if not ctx.get(key, "preview").data.get("published"):
+            raise
     return {"id": key}
 
 
@@ -390,3 +440,30 @@ def convert(direction: str, file: UploadFile):
             media_type="text/csv",
         )
     raise HTTPException(404)
+
+
+@app.post("/api/v1/datasets/{key}/replay/{execution}", status_code=202)
+def replay(key: str, execution: str, ctx=Depends(scope)):
+    """Schedule a fresh preview for an analyzed import using an approved snapshot."""
+    incoming = profile(key, ctx)
+    source = published(execution, ctx)
+    if source.data["engine"] != engine.ENGINE:
+        raise HTTPException(409, "Engine changed. Review the recipe.")
+    reason = drift.review_reason(profile(source.dataset, ctx), incoming)
+    if reason:
+        raise HTTPException(409, f"{reason}. Review the import before proceeding.")
+    plan = engine.Plan.model_validate(source.data["plan"])
+    engine.validate(plan, incoming)
+    obj = record(
+        ctx.session,
+        "plan",
+        key,
+        ctx.owner,
+        {
+            "plan": plan.model_dump(),
+            "questions": [],
+            "trace": {"mode": "replay", "tokens": 0, "replayed_from": execution},
+        },
+    )
+    ctx.session.flush()
+    return ctx.enqueue(key, kind="preview", plan_id=obj.id, revision=obj.revision)

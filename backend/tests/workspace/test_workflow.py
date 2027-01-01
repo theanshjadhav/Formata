@@ -1,16 +1,6 @@
-import os
-import tempfile
-
 import pytest
 from fastapi.testclient import TestClient
 from hypothesis import given, strategies as st
-
-storage = tempfile.TemporaryDirectory()
-os.environ.update(
-    DATABASE_URL="sqlite:///" + storage.name + "/test.db", FORMATA_STORAGE=storage.name
-)
-for name in ("REDIS_URL", "S3_BUCKET", "OPENAI_API_KEY"):
-    os.environ.pop(name, None)
 
 from app.workspace.api import app
 from app.workspace import engine, planner
@@ -160,12 +150,15 @@ def test_model_boundary(monkeypatch):
     )
     plan, _, trace = planner.suggest(info, "trim name", True)
     assert trace["mode"] == "ai" and trace["tokens"] == 60
+    assert trace["invalid_responses"] == 1
     assert [s.type for s in plan.operations] == ["trim_whitespace"]
     assert plan.protected == [0]
     failed, warnings, trace = planner.suggest(
         info, "remove duplicates", True, current=plan
     )
     assert trace["mode"] == "fallback" and warnings and failed == plan
+    assert trace["invalid_responses"] == 2
+    assert "Alice" not in str(trace) and "test-only" not in str(trace)
 
 
 @pytest.mark.parametrize(
@@ -262,3 +255,301 @@ def test_sdk_structured_output(monkeypatch):
     plan, _, trace = planner.suggest(info, "Only trim name", True)
     assert trace["mode"] == "ai", trace
     assert plan.operations == [engine.Operation(type="trim_whitespace", column=1)]
+
+
+def test_revision_feedback_is_atomic_private_and_scoped():
+    from sqlalchemy.orm import Session
+    from app.workspace.store import Record, db
+
+    with TestClient(app, headers={"x-formata": "workspace"}) as client:
+        key = client.post(
+            "/api/v1/datasets", files={"file": ("test.csv", sample)}
+        ).json()["id"]
+        path = "datasets/" + key
+        task(client, path + "/analyze")
+        plan = task(client, path + "/plans", json={})["result"]
+        url = "/api/v1/plans/" + plan
+        original = client.get(url).json()["plan"]
+        ops = original["operations"]
+        date = next(i for i, op in enumerate(ops) if op["type"] == "normalize_date")
+        decisions = [
+            {"index": 0, "outcome": "reject"},
+            {"index": 1, "outcome": "accept"},
+            {"index": date, "outcome": "edit"},
+        ]
+        assert date > 1
+        ops[date]["option"] = "dmy"
+        ops.pop(0)
+        body = {"revision": 1, "plan": original, "decisions": decisions}
+        for bad in [
+            decisions[0],
+            {"index": 999, "outcome": "edit"},
+            {"index": 2, "outcome": "Alice"},
+            {"index": 2, "outcome": "accept", "value": "Alice"},
+        ]:
+            assert (
+                client.patch(
+                    url, json={**body, "decisions": decisions + [bad]}
+                ).status_code
+                == 422
+            )
+        other = TestClient(app, headers={"x-formata": "workspace"})
+        assert other.get(url).status_code == 404
+        assert other.patch(url, json=body).status_code == 404
+        saved = client.patch(url, json=body).json()
+        assert saved["revision"] == 2
+        assert client.patch(url, json=body).status_code == 409
+        counts = {"accept": 1, "reject": 1, "edit": 1}
+        assert saved["feedback"] == client.get(url).json()["feedback"] == counts
+        with Session(db) as session:
+            rows = session.query(Record).filter_by(dataset=key, kind="feedback").all()
+            assert sorted([r.data for r in rows], key=lambda d: d["index"]) == [
+                {"plan": plan, "revision": 1, **decision} for decision in decisions
+            ]
+        legacy = "/api/v1/operations/" + plan + "/feedback?index=0&accepted=true"
+        assert client.post(legacy).json() == {"saved": True}
+        assert client.get(url).json()["feedback"] == {**counts, "accept": 2}
+
+
+def workbook(rows):
+    from io import BytesIO
+    from openpyxl import Workbook
+
+    stream = BytesIO()
+    book = Workbook()
+    for row in rows:
+        book.active.append(row)
+    book.save(stream)
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json", "xlsx"])
+def test_table_round_trip(fmt):
+    from hashlib import sha256
+
+    names = ["id", "name"]
+    rows = [["001", "Zoë, A"], ["002", " Bob "]]
+    raw = {
+        "csv": engine.encode(names, rows),
+        "xlsx": workbook([names, *rows]),
+        "json": '[{"id":"001","name":"Zoë, A"},{"name":" Bob ","id":"002"}]'.encode(),
+    }[fmt]
+    with TestClient(app, headers={"x-formata": "workspace"}) as client:
+        base = "/api/v1/"
+        response = client.post(base + "datasets", files={"file": ("data." + fmt, raw)})
+        assert response.status_code == 200
+        dataset = response.json()
+        assert dataset["sha"] == sha256(raw).hexdigest()
+        path = "datasets/" + dataset["id"]
+        assert client.get(base + path + "/rows").json()["rows"] == rows
+        assert task(client, path + "/analyze")["status"] == "completed"
+        plan = task(client, path + "/plans", json={})["result"]
+        key = task(client, "plans/" + plan + "/preview?revision=1")["result"]
+        preview = base + "previews/" + key
+        diff = client.get(preview + "/diff").json()
+        assert diff["changes"][0][1:] == [2, "name", " Bob ", "Bob"]
+        if fmt != "csv":
+            assert diff["report"]["source_row_offset"] == (1 if fmt == "xlsx" else -1)
+        assert (
+            client.post(preview + "/approve", json={"confirmed": []}).status_code == 200
+        )
+        output = client.get(base + "executions/" + key + "/download").content
+        assert engine.parse(output) == (names, [rows[0], ["002", "Bob"]])
+        assert client.get(base + path + "/rows").json()["rows"] == rows
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'[{"id":"private","id":2}]',
+        b'[{"id":"private"},{"other":1}]',
+        b'[{"id":["private"]}]',
+        b'[{"id":"private","value":null}]',
+        b'[{"id":"private","value":NaN}]',
+        b'[{"id":"private","value":true}]',
+    ],
+)
+def test_invalid_json_is_private(raw):
+    from app.workspace import formats
+
+    with pytest.raises(ValueError) as error:
+        formats.parse(raw, "json")
+    assert "private" not in str(error.value)
+
+
+def test_source_fidelity():
+    from app.workspace import formats
+
+    raw = b'[{"id":12345678901234567890,"amount":1.0200}]'
+    names, rows = formats.parse(raw, "json")
+    assert rows == [["12345678901234567890", "1.0200"]]
+    assert engine.parse(engine.encode(names, rows)) == (names, rows)
+    sheet = workbook([["id", "name"], ["001"], [], ["003", " Lee "]])
+    names, rows = formats.parse(sheet, "xlsx")
+    assert rows == [["001", ""], ["", ""], ["003", " Lee "]]
+    assert engine.parse(engine.encode(names, rows)) == (names, rows)
+    with pytest.raises(ValueError):
+        formats.parse(workbook([["id"], ["=1+1"]]), "xlsx")
+
+
+def test_recurring_import():
+    with TestClient(app, headers={"x-formata": "workspace"}) as client:
+
+        def ingest(raw):
+            key = client.post(
+                "/api/v1/datasets", files={"file": ("batch.csv", raw)}
+            ).json()["id"]
+            path = f"datasets/{key}"
+            assert task(client, path + "/analyze")["status"] == "completed"
+            return path
+
+        original = ingest(sample)
+        plan = task(client, original + "/plans", json={})["result"]
+        source = task(client, f"plans/{plan}/preview?revision=1")["result"]
+        batch = ingest(sample.replace(b"Alice", b"Carol"))
+        suffix = f"/replay/{source}"
+        url = "/api/v1/" + batch + suffix
+        assert client.post(url).status_code == 409
+        assert client.post(
+            f"/api/v1/previews/{source}/approve", json={"confirmed": [0]}
+        ).is_success
+        with TestClient(app, headers={"x-formata": "workspace"}) as other:
+            assert other.post(url).status_code == 404
+        for raw in [
+            sample.replace(b"id,name", b"name,id"),
+            sample.replace(b"23", b"99"),
+            sample.replace(b" Alice ", b""),
+        ]:
+            response = client.post("/api/v1/" + ingest(raw) + suffix)
+            assert response.status_code == 409
+            assert "review" in response.json()["detail"].lower()
+        fresh = task(client, batch + suffix)["result"]
+        download = f"/api/v1/executions/{fresh}/download"
+        assert client.get(download).status_code == 409
+        approve = f"/api/v1/previews/{fresh}/approve"
+        assert client.post(approve, json={"confirmed": []}).status_code == 409
+        assert client.post(approve, json={"confirmed": [0]}).is_success
+        assert b"001,Carol," in client.get(download).content
+
+
+def test_drift_rates_scale_with_batch_size():
+    from app.workspace.drift import review_reason
+
+    baseline = engine.profile(["email"], [[f"{i}@example.org"] for i in range(10)])
+    rows = [[f"{i}@example.org"] for i in range(20)]
+    rows[0] = ["invalid"]
+    assert review_reason(baseline, engine.profile(["email"], rows)) is None
+    rows[1] = ["invalid2"]
+    assert review_reason(baseline, engine.profile(["email"], rows))
+
+
+def test_account_artifact_isolation(monkeypatch):
+    import hashlib
+    import json
+    import secrets
+
+    alice, bob = (secrets.token_urlsafe(32) for _ in range(2))
+    keys = {
+        hashlib.sha256(k.encode()).hexdigest(): name
+        for k, name in [(alice, "alice"), (bob, "bob")]
+    }
+    monkeypatch.setenv("FORMATA_ACCOUNTS", json.dumps(keys))
+    headers = {"x-formata": "workspace"}
+    base = "/api/v1/"
+    login = base + "login"
+    with TestClient(app, headers=headers) as a, TestClient(app, headers=headers) as b:
+
+        def upload():
+            return (
+                "datasets/"
+                + a.post(
+                    base + "datasets", files={"file": ("sample.csv", sample)}
+                ).json()["id"]
+            )
+
+        guest = upload()
+        assert a.post(login, content=b"wrong").status_code == 401
+        assert a.post(login, content=alice).status_code == 200
+        assert a.get(base + guest).status_code == 404
+        assert b.post(login, content=bob).status_code == 200
+        ds = upload()
+        job = task(a, ds + "/analyze")
+        plan = "plans/" + task(a, ds + "/plans", json={})["result"]
+        edit = {"revision": 1, "plan": a.get(base + plan).json()["plan"]}
+        key = task(a, plan + "/preview?revision=1")["result"]
+        preview = "previews/" + key
+        execution = "executions/" + key
+        approval = {"confirmed": [0]}
+        assert a.post(base + preview + "/approve", json=approval).status_code == 200
+        assert b.get(base + "datasets").json() == []
+        jobs = "jobs/" + job["id"]
+        for path in [
+            ds,
+            ds + "/rows",
+            ds + "/profile",
+            ds + "/issues",
+            ds + "/history",
+            jobs,
+            plan,
+            preview + "/diff",
+            execution + "/download",
+            execution + "/report",
+        ]:
+            assert a.get(base + path).status_code == 200, path
+            assert b.get(base + path).status_code == 404, path
+        for path, body in [
+            (ds + "/analyze", {}),
+            (ds + "/plans", {}),
+            (plan + "/refine", {}),
+            (plan + "/preview?revision=1", {}),
+            (preview + "/approve", approval),
+            (plan + "/recipe", {}),
+            (
+                "operations/" + plan.split("/")[1] + "/feedback?index=0&accepted=true",
+                {},
+            ),
+        ]:
+            assert b.post(base + path, json=body).status_code == 404, path
+        assert b.patch(base + plan, json=edit).status_code == 404
+        for path in [jobs, ds]:
+            assert b.delete(base + path).status_code == 404
+        old = a.cookies["formata_session"]
+        assert a.post(base + "logout").status_code == 200
+        a.cookies.clear()
+        a.cookies.set("formata_session", old)
+        assert a.get(base + ds).status_code == 401
+        a.cookies.clear()
+        replacement = secrets.token_urlsafe(32)
+        monkeypatch.setenv(
+            "FORMATA_ACCOUNTS",
+            json.dumps({hashlib.sha256(replacement.encode()).hexdigest(): "alice"}),
+        )
+        assert a.post(login, content=alice).status_code == 401
+        assert a.post(login, content=replacement).status_code == 200
+        assert a.get(base + execution + "/download").status_code == 200
+        monkeypatch.delenv("FORMATA_ACCOUNTS")
+        assert a.get(base + ds).status_code == 401
+
+
+@pytest.mark.parametrize("error,invalid", [(ValueError, 1), (TimeoutError, 0)])
+def test_provider_failure_redaction(monkeypatch, caplog, error, invalid):
+    from types import SimpleNamespace
+    import openai
+
+    def parse(**kwargs):
+        raise error("Alice sk-test-secret")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-secret")
+    monkeypatch.setenv("FORMATA_MODEL", "sk-test-secret")
+    monkeypatch.setattr(
+        openai,
+        "OpenAI",
+        lambda **kw: SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(parse=parse))
+        ),
+    )
+    _, _, trace = planner.suggest(engine.profile(*engine.parse(sample)), "Alice", True)
+    assert trace["mode"] == "fallback"
+    assert trace["invalid_responses"] == invalid
+    for value in ("Alice", "sk-test-secret"):
+        assert value not in str(trace) + caplog.text

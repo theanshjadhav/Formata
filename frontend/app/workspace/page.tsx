@@ -3,12 +3,15 @@
 import { useEffect, useState } from "react";
 import {
   FileSpreadsheet,
+  SlidersHorizontal,
   Upload,
   ArrowRight,
   ShieldCheck,
   Plus,
   X,
 } from "lucide-react";
+import { readRecipe, type Plan, type Recipe, type Step } from "./recipe";
+import { RecipeMapping } from "./RecipeMapping";
 import "./studio.css";
 
 const api = "/api/v1/";
@@ -26,15 +29,11 @@ const choices: Record<string, string[]> = {
   map_categories: [],
 };
 const risky = ["remove_exact_duplicates", "impute_missing", "map_categories"];
-type Step = {
-  type: string;
-  column: number;
-  option: string;
-  value: string;
-  mapping: Record<string, string>;
-};
-type Plan = { operations: Step[]; protected: number[] };
+type Outcome = "accept" | "reject" | "edit";
+type Review = { index: number; original: Step; outcome?: Outcome };
 type Draft = {
+  feedback: Record<Outcome, number>;
+  reviews?: Review[];
   id: string;
   revision: number;
   plan: Plan;
@@ -121,6 +120,30 @@ function save(data: unknown, name: string) {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
 }
+function recommendations(draft: Draft): Draft {
+  return {
+    ...draft,
+    reviews: draft.plan.operations.map((original, index) => ({
+      original,
+      index,
+    })),
+  };
+}
+
+function FeedbackSummary({ counts }: { counts: Record<Outcome, number> }) {
+  if (!counts) return null;
+  const total = counts.accept + counts.reject + counts.edit;
+  if (!total) return null;
+  const rate = (n: number) => Math.round((100 * n) / total);
+  return (
+    <p role="status">
+      This dataset · {total} {total === 1 ? "decision" : "decisions"} ·{" "}
+      {rate(counts.accept)}% accepted · {rate(counts.reject)}% rejected ·{" "}
+      {rate(counts.edit)}% edited
+    </p>
+  );
+}
+
 export default function Workspace() {
   const [files, setFiles] = useState<Dataset[]>([]);
   const [file, setFile] = useState<Dataset>();
@@ -130,6 +153,7 @@ export default function Workspace() {
   const [info, setInfo] = useState<Info>();
   const [rows, setRows] = useState<string[][]>([]);
   const [draft, setDraft] = useState<Draft>();
+  const [pendingRecipe, setPendingRecipe] = useState<Recipe>();
   const [preview, setPreview] = useState<Preview>();
   const [confirmed, setConfirmed] = useState<number[]>([]);
   const [offset, setOffset] = useState(0);
@@ -140,6 +164,10 @@ export default function Workspace() {
   const [add, setAdd] = useState("trim_whitespace");
   const [column, setColumn] = useState(0);
   const steps = draft?.plan.operations || [];
+  // The editor only appends new steps. Removals shift visible positions,
+  // but decisions always refer to the unchanged server revision.
+  const reviews = draft?.reviews ?? [];
+  const visible = reviews.filter((r) => r.outcome !== "reject");
   const names = info?.columns.map((c) => c.name) || [];
   const report = preview?.report;
   useEffect(() => {
@@ -159,6 +187,7 @@ export default function Workspace() {
     }
   }
   async function load(item: Dataset) {
+    setPendingRecipe(undefined);
     setFile(item);
     setPreview(undefined);
     setDraft(undefined);
@@ -173,12 +202,12 @@ export default function Workspace() {
     const details = await request<Info>(path + "/profile");
     const table = await request<{ rows: string[][] }>(path + "/rows");
     const id = await run(path + "/plans");
-    setDraft(await request<Draft>("plans/" + id));
+    setDraft(recommendations(await request<Draft>("plans/" + id)));
     setInfo(details);
     setRows(table.rows);
   }
   function upload(input: File) {
-    perform("Analyzing CSV", async () => {
+    perform("Analyzing file", async () => {
       const form = new FormData();
       form.set("file", input);
       const item = await request<Dataset>("datasets", form);
@@ -186,28 +215,52 @@ export default function Workspace() {
       await load(item);
     });
   }
-  function edit(plan: Plan) {
+  function edit(plan: Plan, nextReviews = reviews) {
     if (!draft) return;
-    setDraft({ ...draft, plan });
+    setDraft({ ...draft, plan, reviews: nextReviews });
     setPreview(undefined);
     setConfirmed([]);
   }
-  function update(index: number, patch: Partial<Step>) {
-    if (draft)
-      edit({
-        ...draft.plan,
-        operations: steps.map((s, i) => (i === index ? { ...s, ...patch } : s)),
-      });
+  function decide(index: number, outcome?: Outcome) {
+    return reviews.map((r) => (r === visible[index] ? { ...r, outcome } : r));
   }
-  async function persist() {
+  function update(index: number, patch: Partial<Step>) {
+    if (!draft) return;
+    const changed = { ...steps[index], ...patch };
+    const reverted =
+      JSON.stringify(changed) === JSON.stringify(visible[index]?.original);
+    edit(
+      {
+        ...draft.plan,
+        operations: steps.map((s, i) => (i === index ? changed : s)),
+      },
+      decide(index, reverted ? undefined : "edit"),
+    );
+  }
+  async function persist(plan = draft?.plan) {
     if (!draft) throw Error("Load a dataset first");
     const saved = await request<Draft>(
       "plans/" + draft.id,
-      { revision: draft.revision, plan: draft.plan },
+      {
+        revision: draft.revision,
+        plan,
+        decisions: reviews.flatMap(({ index, outcome }) =>
+          outcome ? [{ index, outcome }] : [],
+        ),
+      },
       "PATCH",
     );
     setDraft(saved);
     return saved;
+  }
+  async function applyRecipe(plan: Plan) {
+    if (!draft) return;
+    await persist({
+      ...plan,
+      protected: Array.from(new Set([...draft.plan.protected, ...plan.protected])),
+    });
+    setConfirmed([]);
+    setPendingRecipe(undefined);
   }
   async function changePage(next: number) {
     if (preview)
@@ -226,32 +279,39 @@ export default function Workspace() {
       );
     setOffset(next);
   }
+  const controls = (
+    <div className="actions">
+      <button onClick={() => upload(new File([sample], "customers.csv"))}>
+        Try sample
+      </button>
+      <label className="primary">
+        <Upload size={16} /> Upload file
+        <input
+          className="sr-only"
+          type="file"
+          accept=".csv,.xlsx,.json"
+          onChange={(e) => {
+            if (e.target.files?.[0]) upload(e.target.files[0]);
+            e.target.value = "";
+          }}
+        />
+      </label>
+    </div>
+  );
   return (
     <main className="studio" inert={!!busy}>
-      <div className="bar">
+      <div className={info ? "bar" : "welcome"}>
         <div>
-          <h1>Cleaning workspace</h1>
+          <h1>
+            Cleaning <em>workspace</em>
+          </h1>
           <p>
-            CSV · Up to 25 MB · Private to this browser session for 24 hours
+            {info
+              ? "Review each change before you download."
+              : "Upload a CSV, XLSX or JSON file to find issues, review fixes and download a clean copy."}
           </p>
         </div>
-        <div className="actions">
-          <button onClick={() => upload(new File([sample], "customers.csv"))}>
-            Try sample
-          </button>
-          <label className="primary">
-            <Upload size={16} /> Upload CSV
-            <input
-              hidden
-              type="file"
-              accept=".csv"
-              onChange={(e) => {
-                if (e.target.files?.[0]) upload(e.target.files[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-        </div>
+        {info && controls}
       </div>
       {busy && <p role="status">{busy}…</p>}
       {error && <p role="alert">{error}</p>}
@@ -265,18 +325,16 @@ export default function Workspace() {
               if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]);
             }}
           >
-            <FileSpreadsheet size={42} />
-            <h2>Drop a CSV here</h2>
-            <p>
-              Inspect issues, review suggested fixes and approve the changes you
-              want to keep.
-            </p>
-            <button
-              className="primary"
-              onClick={() => upload(new File([sample], "customers.csv"))}
-            >
-              Explore sample data <ArrowRight size={16} />
-            </button>
+            <div className="file-art">
+              <FileSpreadsheet size={34} strokeWidth={1.6} />
+            </div>
+            <h2>Drop a file here</h2>
+            <p>UTF-8 CSV, one text worksheet (XLSX) or uniform JSON records · Up to 25 MB</p>
+            {controls}
+            <small>
+              <ShieldCheck size={15} /> Private to this browser session for 24
+              hours
+            </small>
           </section>
         )}
         {!info &&
@@ -411,7 +469,9 @@ export default function Workspace() {
                             : names[item.column]}{" "}
                           · {label(item.kind)}
                         </span>
-                        <strong>{item.count} rows</strong>
+                        <strong>
+                          {item.count} {item.count === 1 ? "row" : "rows"}
+                        </strong>
                       </div>
                     ))}
                     {!info.issues.length && (
@@ -521,11 +581,14 @@ export default function Workspace() {
               </div>
               <section className="plan">
                 <div className="bar">
-                  <h2>Cleaning plan</h2>
+                  <h2>
+                    <SlidersHorizontal size={18} /> Cleaning plan
+                  </h2>
                   <small>
                     {draft.trace.mode} · {draft.trace.tokens} tokens
                   </small>
                 </div>
+                <FeedbackSummary counts={draft.feedback} />
                 {preview ? (
                   <button
                     onClick={() =>
@@ -545,9 +608,20 @@ export default function Workspace() {
                   >
                     Return to editor
                   </button>
+                ) : pendingRecipe ? (
+                  <RecipeMapping
+                    recipe={pendingRecipe}
+                    names={names}
+                    onCancel={() => {
+                      setPendingRecipe(undefined);
+                      setError("");
+                    }}
+                    onConfirm={(plan) => perform("Checking recipe", () => applyRecipe(plan))}
+                  />
                 ) : (
                   <>
                     <textarea
+                      aria-label="Cleaning instructions"
                       placeholder="E.g. Flag missing salaries and preserve IDs"
                       value={instruction}
                       onChange={(e) => setInstruction(e.target.value)}
@@ -562,7 +636,7 @@ export default function Workspace() {
                       Allow hosted AI to use statistics and instructions
                     </label>
                     <button
-                      disabled={!hosted}
+                      disabled={!hosted && !instruction.trim()}
                       onClick={() =>
                         perform("Generating plan", async () => {
                           const saved = await persist();
@@ -571,14 +645,18 @@ export default function Workspace() {
                             { instruction, hosted },
                           );
                           const next = await request<Draft>("plans/" + id);
-                          setDraft(next);
-                          if(next.trace.mode==="ai")setInstruction("");
+                          setDraft(
+                            next.trace.mode === "ai"
+                              ? recommendations(next)
+                              : next,
+                          );
+                          if (["ai", "scoped"].includes(next.trace.mode)) setInstruction("");
                         })
                       }
                     >
-                      Suggest changes with AI
+                      {hosted ? "Suggest changes with AI" : "Apply local instruction"}
                     </button>
-                    {instruction.trim() && <p>Apply your instruction with AI or clear it to preview the current steps.</p>}
+                    {instruction.trim() && <p>Try “Only trim whitespace” or “Keep duplicates” locally. Apply or clear your instruction before previewing.</p>}
                     {draft.questions.map((q, i) => (
                       <p className="note" key={i}>
                         {q}
@@ -610,22 +688,54 @@ export default function Workspace() {
                         </label>
                       ))}
                     </details>
+                    {reviews.length > 0 && (
+                      <p>
+                        Accept, reject or edit suggestions. Preview or refine to
+                        save decisions for this dataset. Untouched steps stay in
+                        the plan without a vote.
+                      </p>
+                    )}
                     {steps.map((step, i) => (
-                      <div className="step" key={i}>
+                      <div
+                        className="step"
+                        key={visible[i]?.index ?? "manual-" + i}
+                      >
                         <div className="bar">
                           <b>
                             {i + 1}. {label(step.type)}
                           </b>
+                          {visible[i] &&
+                            (visible[i].outcome === "edit" ? (
+                              <small>Edited</small>
+                            ) : (
+                              <button
+                                aria-pressed={visible[i].outcome === "accept"}
+                                onClick={() =>
+                                  edit(
+                                    draft.plan,
+                                    decide(
+                                      i,
+                                      visible[i].outcome ? undefined : "accept",
+                                    ),
+                                  )
+                                }
+                              >
+                                {visible[i].outcome ? "Accepted" : "Accept"}
+                              </button>
+                            ))}
                           <button
-                            aria-label="Remove step"
+                            aria-label={visible[i] ? "Reject" : "Remove step"}
                             onClick={() =>
-                              edit({
-                                ...draft.plan,
-                                operations: steps.filter((_, j) => i !== j),
-                              })
+                              edit(
+                                {
+                                  ...draft.plan,
+                                  operations: steps.filter((_, j) => i !== j),
+                                },
+                                decide(i, "reject"),
+                              )
                             }
                           >
-                            <X size={15} />
+                            {visible[i] ? "Reject" : <X size={15} />}
                           </button>
                         </div>
                         <small>
@@ -645,7 +755,8 @@ export default function Workspace() {
                           )
                           .map((issue) => (
                             <p key={issue.id}>
-                              {issue.count} rows · {label(issue.kind)}
+                              {issue.count} {issue.count === 1 ? "row" : "rows"}{" "}
+                              · {label(issue.kind)}
                             </p>
                           ))}
                         {choices[step.type]?.length > 0 && (
@@ -742,22 +853,13 @@ export default function Workspace() {
                         accept=".json"
                         onChange={(e) => {
                           const recipe = e.target.files?.[0];
+                          e.target.value = "";
                           if (recipe)
                             perform("Checking recipe", async () => {
-                              const data = JSON.parse(await recipe.text());
-                              if (
-                                data.engine !== "1.0" ||
-                                JSON.stringify(data.columns) !==
-                                  JSON.stringify(names)
-                              )
-                                throw Error("Recipe schema does not match");
-                              setDraft(
-                                await request<Draft>(
-                                  "plans/" + draft.id,
-                                  { revision: draft.revision, plan: data.plan },
-                                  "PATCH",
-                                ),
-                              );
+                              const data = readRecipe(JSON.parse(await recipe.text()));
+                              if (JSON.stringify(data.columns) === JSON.stringify(names))
+                                await applyRecipe(data.plan);
+                              else setPendingRecipe(data);
                             });
                         }}
                       />

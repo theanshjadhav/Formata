@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from .engine import Operation, Plan, validate
+from .scope import check_scope, local_plan
 
 PROMPT_VERSION = "planner_v1"
 PROMPT = Path(__file__).with_name(PROMPT_VERSION + ".txt").read_text()
@@ -122,6 +123,7 @@ def suggest(info, instruction="", hosted=False, current=None):
         "model": None,
         "tokens": 0,
         "attempts": 0,
+        "invalid_responses": 0,
     }
     questions = []
     if any(issue["kind"] == "unresolved_date" for issue in info["issues"]):
@@ -137,16 +139,27 @@ def suggest(info, instruction="", hosted=False, current=None):
             else rules(info)
         )
     )
+    allowed = (
+        local_plan(info, instruction, current, rules(info)) if instruction else None
+    )
     if not hosted or not os.getenv("OPENAI_API_KEY"):
+        if allowed is not None:
+            trace["mode"] = "scoped"
+            return allowed, questions, trace
         if instruction or hosted:
             questions.append(
-                "Instructions require a configured hosted model. Edit the proposed steps manually."
+                "Instruction unavailable. Review the unchanged steps or edit manually."
             )
         return fallback, questions, trace
     from openai import OpenAI
 
     start = time.monotonic()
-    trace.update(mode="fallback", model=model)
+    safe_model = (
+        re.fullmatch(r"(?:gpt-|o[0-9])[A-Za-z0-9._-]{1,96}", model)
+        and os.environ["OPENAI_API_KEY"] not in model
+        and "sk-" not in model
+    )
+    trace.update(mode="fallback", model=model if safe_model else "[redacted]")
     payload = context(info, instruction)
     if current:
         payload["current"] = [
@@ -160,15 +173,20 @@ def suggest(info, instruction="", hosted=False, current=None):
         client = OpenAI(timeout=15, max_retries=0)
         for attempt in range(2):
             trace["attempts"] += 1
-            result = client.chat.completions.parse(
-                model=model,
-                messages=[
-                    {"role": "system", "content": PROMPT},
-                    {"role": "user", "content": content},
-                ],
-                response_format=Answer,
-                max_completion_tokens=2000,
-            )
+            try:
+                result = client.chat.completions.parse(
+                    model=model,
+                    messages=[
+                        {"role": "system", "content": PROMPT},
+                        {"role": "user", "content": content},
+                    ],
+                    response_format=Answer,
+                    max_completion_tokens=2000,
+                )
+            except ValueError:
+                trace["invalid_responses"] += 1
+                trace["error"] = "invalid_response"
+                break
             if result.usage:
                 trace["tokens"] += result.usage.total_tokens
                 trace["cost_usd"] = (
@@ -181,15 +199,27 @@ def suggest(info, instruction="", hosted=False, current=None):
                     )
                     / 1e6
                 )
-            answer = result.choices[0].message.parsed
+            answer = result.choices[0].message.parsed if result.choices else None
             if not answer:
+                trace["invalid_responses"] += 1
                 break
             try:
                 plan = compile_answer(answer, info)
+                if instruction and (
+                    answer.questions or (current and not plan.operations)
+                ):
+                    return (
+                        fallback,
+                        answer.questions or ["No supported changes. Draft retained."],
+                        trace,
+                    )
+                check_scope(plan, instruction, allowed)
                 if current:
                     plan.protected = sorted(set(current.protected + plan.protected))
                     validate(plan, info)
             except ValueError:
+                trace["invalid_responses"] += 1
+                trace["rejected_plans"] = trace.get("rejected_plans", 0) + 1
                 content += "\nPrevious plan failed validation. Check evidence, protected columns and duplicates."
                 continue
             trace.update(
@@ -197,8 +227,8 @@ def suggest(info, instruction="", hosted=False, current=None):
                 classifications=[c.model_dump() for c in answer.classifications],
             )
             return plan, answer.questions + questions, trace
-    except Exception as exc:
-        trace["error"] = type(exc).__name__
+    except Exception:
+        trace["error"] = "provider_error"
     finally:
         trace["elapsed_ms"] = round(1000 * (time.monotonic() - start))
     return (

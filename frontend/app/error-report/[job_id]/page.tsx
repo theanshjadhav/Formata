@@ -61,12 +61,11 @@ export default function ErrorReportPage({ params }: ErrorReportPageProps) {
   }
 
   return (
-    <div className="min-h-screen pt-24 sm:pt-28 pb-16 px-4 sm:px-6 relative">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_0%,rgba(124,58,237,0.12)_0%,transparent_55%)]" />
+    <main className="job-page">
       <div className="max-w-6xl mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-semibold leading-tight">Error Report</h1>
+            <h1>Error <em>report</em></h1>
             <p className="text-sm text-muted-foreground break-all">
               <span className="opacity-80">Job ID:</span> {jobId}
             </p>
@@ -102,6 +101,6 @@ export default function ErrorReportPage({ params }: ErrorReportPageProps) {
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 }

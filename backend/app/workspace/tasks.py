@@ -6,7 +6,7 @@ from celery import Celery
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 
-from . import engine, planner
+from . import engine, formats, planner
 from .store import Record, checksum, db, expire, put, read, record, uid
 
 broker = os.getenv("REDIS_URL")
@@ -25,7 +25,8 @@ def work(session, job, params):
     raw = read(dataset.data["source"])
     if checksum(raw) != dataset.data["sha"]:
         raise ValueError("Source checksum mismatch")
-    names, rows = engine.parse(raw)
+    fmt = dataset.data.get("format", "csv")
+    names, rows = formats.parse(raw, fmt)
     kind = params["kind"]
     if kind == "analysis":
         info = engine.profile(names, rows)
@@ -54,6 +55,12 @@ def work(session, job, params):
     output, changes, report = engine.execute(
         names, rows, info, engine.Plan.model_validate(plan.data["plan"])
     )
+    if fmt != "csv":
+        report.update(
+            source_format=fmt,
+            source_columns=names,
+            source_row_offset=1 if fmt == "xlsx" else -1,
+        )
     return record(
         session,
         "preview",
