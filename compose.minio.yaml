@@ -1,0 +1,25 @@
+x-storage: &storage
+    S3_BUCKET: formata
+    S3_ENDPOINT: http://storage:9000
+    AWS_ACCESS_KEY_ID: formata-local
+    AWS_SECRET_ACCESS_KEY: formata-local-only
+services:
+  storage:
+    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: formata-local
+      MINIO_ROOT_PASSWORD: formata-local-only
+    volumes: [objects:/data]
+  bucket:
+    image: quay.io/minio/mc
+    entrypoint: ["/bin/sh","-c","until mc alias set local http://storage:9000 formata-local formata-local-only; do sleep 2; done && mc mb --ignore-existing local/formata"]
+    depends_on: [storage]
+  api:
+    environment: *storage
+    depends_on:
+      bucket: {condition: service_completed_successfully}
+  worker:
+    environment: *storage
+volumes:
+  objects:
