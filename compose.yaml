@@ -6,6 +6,9 @@ x-backend: &backend
     DATABASE_URL: postgresql+psycopg://formata:formata@db/formata
     REDIS_URL: redis://redis:6379/0
     FORMATA_STORAGE: /srv/artifacts
+    FORMATA_AI_PROVIDER: ${FORMATA_AI_PROVIDER:-openai}
+    GROQ_API_KEY: ${GROQ_API_KEY:-}
+    GROQ_MODEL: ${GROQ_MODEL:-llama-3.3-70b-versatile}
     OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     FORMATA_MODEL: ${FORMATA_MODEL:-gpt-4.1-mini}
   depends_on:

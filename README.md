@@ -1,5 +1,7 @@
 # Formata · Reviewable table cleaning
 
+[Set up Supabase Auth, PostgreSQL, Storage and optional Groq planning](PROVIDERS.md)
+
 Upload a CSV, XLSX or JSON file, inspect quality issues, choose transformations and review a row-level diff before downloading. The hosted planner can interpret instructions against the detected issues. The local rules engine runs without credentials.
 
 ## Try it
@@ -234,7 +236,7 @@ Single local engine run with 20 columns, two changes per record and no model or 
 
 The original API remains at `app.main:app` with its own configuration and dependencies. Its [manual API](backend/API.md) and legacy frontend routes are separate from the new workspace. Legacy vector export uses offline scikit-learn feature hashing. The workspace container serves the versioned API and CSV/JSON conversion. The existing Azure workflow builds the legacy backend image.
 
-This branch supports guest sessions and optional account keys, string-based CSV processing and paginated review. Self-service signup, semantic entity resolution, multi-file reconciliation, persistent model traces in Langfuse and public deployment remain future work.
+This branch supports guest sessions and optional account keys, string-based CSV processing and paginated review. With the optional Supabase overlay, users can sign up from the workspace. Semantic entity resolution, multi-file reconciliation, persistent model traces in Langfuse and public deployment remain future work.
 
 ### MinIO lifecycle check
 
